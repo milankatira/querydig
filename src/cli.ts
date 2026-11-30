@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Command, Option } from 'commander';
 import pc from 'picocolors';
@@ -7,6 +7,7 @@ import { readBaseline, writeBaseline } from './baseline.js';
 import { CONFIG_FILES, loadConfig } from './config.js';
 import { renderJson, renderMarkdown, renderSarif } from './report/formats.js';
 import { renderHtml } from './report/html.js';
+import { badgeMarkdown, upsertBadge } from './report/badge.js';
 import { renderTerminal } from './report/terminal.js';
 import { RULES, findRule } from './rules.js';
 import { applyFixes } from './fix.js';
@@ -32,6 +33,7 @@ program
   .option('--baseline <file>', 'ignore findings recorded in this baseline file')
   .option('--update-baseline [file]', 'write all current findings to a baseline file and exit 0')
   .option('--diff <ref>', 'only scan files changed since a git ref (e.g. origin/main)')
+  .option('--files <files...>', 'only scan these files (paths relative to the current directory)')
   .option('--include-tests', 'also scan tests, fixtures, migrations and seeds', false)
   .option('--ignore <globs...>', 'extra glob patterns to ignore')
   .option('--rules <list>', 'only report these rule ids (comma separated)')
@@ -80,6 +82,7 @@ program
       rules,
       minSeverity: o.minSeverity ?? cfg.minSeverity,
       diff: o.diff,
+      files: o.files,
       baseline,
       threads: o.threads ? Number(o.threads) : undefined,
       live,
@@ -169,6 +172,36 @@ program
         process.exitCode = 1;
       }
     }
+  });
+
+program
+  .command('badge')
+  .description('Print a README badge with your query health grade (or write it with --write)')
+  .argument('[path]', 'project root', '.')
+  .option('--write [file]', 'insert or update the badge in a README (default README.md)')
+  .option('--include-tests', 'also scan tests, fixtures, migrations and seeds', false)
+  .option('-c, --config <file>', 'path to a config file')
+  .action(async (path: string, o) => {
+    const root = resolve(path);
+    if (!existsSync(root)) {
+      console.error(pc.red(`querydig: path not found: ${root}`));
+      process.exit(2);
+    }
+    const cfg = loadConfig(root, o.config);
+    const summary = await scan({
+      root, ignore: cfg.ignore ?? [], include: cfg.include, includeTests: o.includeTests || cfg.includeTests,
+      rules: cfg.rules, minSeverity: cfg.minSeverity,
+    });
+    const md = badgeMarkdown(summary);
+    if (o.write === undefined) {
+      console.log(md);
+      console.error(pc.dim(`query health ${summary.grade} (${summary.score}/100) for ${summary.filesScanned} files. Paste the line above into your README, or run with --write.`));
+      return;
+    }
+    const file = resolve(root, typeof o.write === 'string' ? o.write : 'README.md');
+    const before = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    writeFileSync(file, upsertBadge(before, md));
+    console.log(pc.green(`querydig: badge (query health ${summary.grade} ${summary.score}) written to ${file}`));
   });
 
 program

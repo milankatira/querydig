@@ -62,6 +62,9 @@ outputs:
   score:
     description: 'Query health score (0-100).'
     value: ${{ steps.result.outputs.score }}
+  badge:
+    description: 'README badge (Markdown) for the grade of the scanned files. Use it from a full scan (diff: ""), not a PR diff.'
+    value: ${{ steps.result.outputs.badge }}
   sarif-file:
     description: 'Path of the SARIF report.'
     value: ${{ steps.scan.outputs.sarif-file }}
@@ -160,6 +163,8 @@ runs:
           set("high", s.bySeverity.high ?? 0);
           set("grade", s.grade);
           set("score", s.score);
+          const color = { A: "brightgreen", B: "green", C: "yellow", D: "orange", F: "red" }[s.grade] ?? "lightgrey";
+          set("badge", `[![query health: ${s.grade} ${s.score}](https://img.shields.io/badge/query_health-${s.grade}_${s.score}-${color})](https://milankatira.github.io/querydig/)`);
           const rank = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
           const failOn = process.env.QD_FAIL_ON;
           if (failOn && failOn !== "none") {

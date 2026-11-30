@@ -49,6 +49,7 @@ export function renderTerminal(s: ScanSummary, opts: { limit?: number; verbose?:
   if (s.errors.length) out.push(pc.yellow(`  ${s.errors.length} file(s) could not be analyzed (run with --verbose)`));
   if (opts.verbose) for (const e of s.errors) out.push(pc.dim(`    ${e.file}: ${e.error}`));
   out.push(pc.dim('  Explain a rule: npx querydig explain <RULE>'));
+  out.push(pc.dim('  Show your grade in the README: npx querydig badge'));
   out.push('');
   return out.join('\n');
 }
