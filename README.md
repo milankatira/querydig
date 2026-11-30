@@ -14,6 +14,8 @@ querydig is a zero-config CLI that statically scans your code for MongoDB and SQ
 npx querydig            # scan the current directory
 ```
 
+Or paste code into the **[browser playground](https://milankatira.github.io/querydig/playground/)**: same rules, nothing to install, nothing uploaded.
+
 - **Runs locally.** No account, no server, your code never leaves the machine.
 - **Fast.** Tree-sitter (WASM) parsing in a worker pool: about 2,000 files in under 1 second.
 - **Multi-language.** JavaScript, TypeScript, Python, Go, Java, Ruby and PHP.
@@ -63,7 +65,14 @@ npx querydig explain QD001                  # why + before/after example
 npx querydig init                           # create querydig.config.json
 npx querydig --fix                          # apply safe automatic fixes (see Auto-fix)
 npx querydig --uri … --emit-indexes         # write missing indexes to a script
+npx querydig badge                          # README badge with your query health grade
+npx querydig badge --write                  # insert or update it in README.md
+npx querydig --files src/a.ts src/b.py      # only scan these files
 ```
+
+### Query health badge
+
+`npx querydig badge` scans the project and prints a badge for your README, e.g. [![query health: A 94](https://img.shields.io/badge/query_health-A_94-brightgreen)](https://milankatira.github.io/querydig/). `--write` keeps it between `<!-- querydig-badge -->` markers, so running it again only updates the grade. In CI, the GitHub Action exposes the same Markdown as the `badge` output.
 
 Add it to a project:
 
@@ -136,6 +145,13 @@ Options: `minSeverity`, `disable` (rule ids), `includeTests` (tests, fixtures, m
 
 ```bash
 claude mcp add querydig -- npx -y querydig mcp
+```
+
+**Claude Code plugin.** Installs the MCP server, an `/querydig:audit-queries` skill, and a check that runs after every edit Claude makes: if the edited file gains a high or critical query issue (say, an N+1 the agent just wrote), Claude is told and fixes it on the spot.
+
+```text
+/plugin marketplace add milankatira/querydig
+/plugin install querydig@querydig-tools
 ```
 
 querydig is also listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.milankatira/querydig`.
@@ -323,7 +339,7 @@ On pull requests it scans only the changed files (vs the base branch), annotates
 | `version` | `latest` | querydig version from npm |
 | `args` | | Extra CLI arguments |
 
-Outputs: `total`, `critical`, `high`, `grade`, `score`, `sarif-file`.
+Outputs: `total`, `critical`, `high`, `grade`, `score`, `badge`, `sarif-file`.
 
 **Without the action** (plain workflow, with code-scanning annotations):
 

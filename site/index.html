@@ -335,7 +335,10 @@ h1.hero-title .line { display: block; }
 .hero-sub { margin: 28px auto 0; max-width: 620px; font-size: 18px; line-height: 1.65; color: var(--fg-55); text-wrap: pretty; }
 .hero-sub strong { color: var(--fg-80); font-weight: 500; }
 .hero-cta { margin-top: 36px; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
-.hero-meta { margin-top: 28px; font: 500 11px/1.6 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--fg-35); }
+.hero-try { margin-top: 18px; display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 500; color: var(--fg-80); text-decoration: underline; text-decoration-color: var(--fg-25); text-underline-offset: 4px; transition: color .3s, text-decoration-color .3s; }
+.hero-try:hover { color: var(--fg); text-decoration-color: var(--fg-55); }
+.hero-try svg { width: 15px; height: 15px; }
+.hero-meta { margin-top: 20px; font: 500 11px/1.6 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--fg-35); }
 
 .stats { margin-top: 64px; width: 100%; max-width: 860px; display: grid; grid-template-columns: repeat(2, 1fr); border: 1px solid var(--fg-8); border-radius: 20px; overflow: hidden; background: var(--fg-3); }
 @media (min-width: 720px) { .stats { grid-template-columns: repeat(4, 1fr); } }
@@ -679,6 +682,7 @@ html.js .reveal.in { opacity: 1; filter: none; transform: none; }
     </a>
     <div class="nav-links">
       <a href="#features">What it finds</a>
+      <a href="playground/">Playground</a>
       <a href="#compare">Compare</a>
       <a href="#ci">CI</a>
       <a href="#mcp">AI / MCP</a>
@@ -702,6 +706,7 @@ html.js .reveal.in { opacity: 1; filter: none; transform: none; }
   </nav>
   <div class="mobile-menu" id="mobileMenu">
     <a href="#features">What it finds</a>
+      <a href="playground/">Playground</a>
     <a href="#compare">Compare</a>
     <a href="#ci">CI</a>
       <a href="#mcp">AI / MCP</a>
@@ -733,6 +738,7 @@ html.js .reveal.in { opacity: 1; filter: none; transform: none; }
         Star on GitHub
       </a>
     </div>
+    <a class="hero-try reveal" style="--d:470ms" href="playground/">Or try it in your browser, no install <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
     <p class="hero-meta reveal" style="--d:540ms">Free &amp; MIT · Runs locally · Works in CI and your AI assistant</p>
 
     <div class="stats reveal" style="--d:560ms">
@@ -1033,15 +1039,14 @@ npx -y querydig --format html -o querydig-report.html</pre>
         <div class="code mcp-win">
           <div class="mcp-bar"><i></i><i></i><i></i><span>Terminal</span></div>
           <button class="copy-code" type="button">Copy</button>
-<pre><span class="c"># add querydig to Claude Code</span>
-claude mcp add querydig -- npx -y querydig mcp
+<pre><span class="c"># plugin: MCP tools + audit skill + a check after every edit</span>
+/plugin marketplace add milankatira/querydig
+/plugin install querydig@querydig-tools
 
-<span class="c"># optional: live evidence from a read-only replica</span>
-claude mcp add querydig \
-  -e QUERYDIG_DB_URI=postgres://reader:***@replica/shop \
-  -- npx -y querydig mcp</pre>
+<span class="c"># or just the MCP server</span>
+claude mcp add querydig -- npx -y querydig mcp</pre>
         </div>
-        <div class="mcp-foot"><p>Then type <code>/mcp__querydig__optimize_queries</code> to run the full loop.</p></div>
+        <div class="mcp-foot"><p>Then type <code>/querydig:audit-queries</code>. With the plugin, Claude also gets told about any N+1 it writes, right after the edit.</p></div>
       </div>
       <div class="mcp-panel" role="tabpanel" id="mcpp-codex" aria-labelledby="mcpt-codex" hidden>
         <div class="code mcp-win">
@@ -1303,7 +1308,7 @@ codex mcp add querydig -- npx -y querydig mcp
       </div>
       <nav class="foot-col" aria-label="Product">
         <h4>Product</h4>
-        <ul><li><a href="#features">What it finds</a></li><li><a href="#fix">Fix examples</a></li><li><a href="#reports">Reports and grades</a></li><li><a href="#compare">Compare alternatives</a></li><li><a href="#rules">All rules</a></li></ul>
+        <ul><li><a href="#features">What it finds</a></li><li><a href="#fix">Fix examples</a></li><li><a href="#reports">Reports and grades</a></li><li><a href="#compare">Compare alternatives</a></li><li><a href="#rules">All rules</a></li><li><a href="playground/">Playground</a></li></ul>
       </nav>
       <nav class="foot-col" aria-label="Guides">
         <h4>Guides</h4>
