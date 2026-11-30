@@ -1,0 +1,16 @@
+{
+  "name": "querydig-tools",
+  "owner": { "name": "milankatira" },
+  "metadata": {
+    "description": "querydig: find, fix and verify N+1 and slow database queries from Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "querydig",
+      "source": "./plugins/querydig",
+      "description": "Finds N+1, unbounded and index-hostile MongoDB and SQL queries (Prisma, Drizzle, Django, Rails, Laravel and 20+ ORMs), fixes them and verifies every fix.",
+      "category": "development",
+      "keywords": ["database", "performance", "n+1", "sql", "mongodb", "prisma", "drizzle", "django", "rails", "laravel"]
+    }
+  ]
+}

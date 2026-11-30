@@ -1,0 +1,18 @@
+{
+  "name": "querydig",
+  "description": "Find, fix and verify N+1 and slow database queries. MCP tools, an audit skill, and a check after every edit.",
+  "version": "0.9.0",
+  "author": { "name": "milankatira", "url": "https://github.com/milankatira" },
+  "homepage": "https://milankatira.github.io/querydig/",
+  "repository": "https://github.com/milankatira/querydig",
+  "license": "MIT",
+  "keywords": ["database", "performance", "n+1", "sql", "mongodb", "orm", "mcp"],
+  "userConfig": {
+    "db_uri": {
+      "type": "string",
+      "title": "Read-only database URI (optional)",
+      "description": "MongoDB or Postgres replica for live evidence (row counts, query plans, missing indexes). Leave empty for static analysis only.",
+      "sensitive": true
+    }
+  }
+}
