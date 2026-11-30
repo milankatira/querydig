@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { digest } from './hash.js';
 import { LANGS, type LangSpec } from './languages.js';
 import { PLUGINS, type CallInfo, type LangPlugin } from './langs/index.js';
 import { getParser, type TSNode, type TSTree } from './parser.js';
@@ -1318,7 +1318,7 @@ export class Analyzer {
     const endRow = Math.min(node.endPosition.row, node.startPosition.row + 2);
     const snippet = this.lines.slice(node.startPosition.row, endRow + 1).map((l) => l.replace(/\s+$/, '')).join('\n').trim();
     const norm = snippet.replace(/\s+/g, ' ');
-    const fingerprint = createHash('sha1').update(`${ruleId}|${this.opts.relPath}|${norm}`).digest('hex').slice(0, 16);
+    const fingerprint = digest(`${ruleId}|${this.opts.relPath}|${norm}`).slice(0, 16);
     if (this.findings.some((f) => f.ruleId === ruleId && f.line === line && f.column === node.startPosition.column + 1)) return;
     // language plugins (Java, Ruby, PHP) can supply the autofix for the shared existence / iteration rules
     const autofix = o.autofix ?? (/^(MQ008|SQ009|SQ010)$/.test(ruleId) ? this.plugin?.autofix?.(ruleId, q, this) : undefined);

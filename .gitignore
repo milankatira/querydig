@@ -7,3 +7,7 @@ querydig-report.html
 .DS_Store
 .codex/
 .vscode/
+
+# playground build output
+site/playground/querydig.js
+site/playground/wasm/

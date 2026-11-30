@@ -8,6 +8,7 @@ import fg from 'fast-glob';
 import ignore from 'ignore';
 import { DEFAULT_IGNORE, TEST_IGNORE, type QuerydigConfig } from './config.js';
 import { analyzeFile } from './fileAnalyzer.js';
+import { gradeFor } from './grade.js';
 import { SUPPORTED_EXTENSIONS } from './languages.js';
 import { SEVERITIES, SEVERITY_RANK, type FileResult, type Finding, type ScanSummary, type Severity } from './types.js';
 import { VERSION } from './version.js';
@@ -102,14 +103,7 @@ async function runPool(root: string, files: string[], threads: number, onProgres
   return results;
 }
 
-export function gradeFor(findings: Finding[], files: number): { grade: string; score: number } {
-  const weights: Record<Severity, number> = { critical: 10, high: 5, medium: 2, low: 0.5, info: 0 };
-  const penalty = findings.reduce((s, f) => s + weights[f.severity], 0);
-  const density = penalty / Math.max(1, Math.sqrt(Math.max(files, 1)));
-  const score = Math.max(0, Math.round(100 - density * 4));
-  const grade = score >= 90 ? 'A' : score >= 80 ? 'B' : score >= 65 ? 'C' : score >= 50 ? 'D' : 'F';
-  return { grade, score };
-}
+export { gradeFor } from './grade.js';
 
 export async function scan(opts: ScanOptions): Promise<ScanSummary> {
   const started = Date.now();

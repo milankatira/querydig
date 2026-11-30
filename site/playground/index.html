@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>N+1 Query Checker Online: Prisma, Django, Rails | querydig</title>
+<meta name="description" content="Paste ORM or SQL code and find N+1, unbounded and slow database queries instantly. Prisma, Drizzle, Supabase, Mongoose, Django, Rails, Laravel, Spring. Runs in your browser.">
+<link rel="canonical" href="https://milankatira.github.io/querydig/playground/">
+<meta property="og:title" content="querydig playground: find N+1 queries in your browser">
+<meta property="og:description" content="Paste code, see every N+1 and slow query with the fix. Nothing is uploaded.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://milankatira.github.io/querydig/playground/">
+<meta property="og:image" content="https://milankatira.github.io/querydig/assets/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#000319" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f8fb" media="(prefers-color-scheme: light)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23000319'/%3E%3Cellipse cx='14' cy='10' rx='7' ry='3' fill='none' stroke='white' stroke-width='2'/%3E%3Cpath d='M7 10v9c0 1.7 3.1 3 7 3' fill='none' stroke='white' stroke-width='2'/%3E%3Cpath d='M21 10v4' stroke='white' stroke-width='2'/%3E%3Ccircle cx='22' cy='21' r='4' fill='none' stroke='%2334d399' stroke-width='2'/%3E%3Cpath d='m25 24 3 3' stroke='%2334d399' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="../assets/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="modulepreload" href="querydig.js">
+<script>
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('querydig-theme'); } catch (e) {}
+    if (!t) t = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    document.documentElement.classList.toggle('dark', t === 'dark');
+  })();
+</script>
+<style>
+/* Tokens and primitives: same as the landing page (site/index.html). */
+:root {
+  --bg: #f7f8fb; --fg: #0a0f24; --surface: #ffffff;
+  --pos: #059669; --neg: #e11d48; --warn: #d97706; --high: #ea580c; --low: #0369a1;
+  --ring: rgb(10 15 36 / 0.35); --code-bg: #0b1030; --code-fg: #e8eaf6;
+  --shadow: 0 20px 60px -30px rgb(10 15 36 / 0.35);
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Space Grotesk", "Inter", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  color-scheme: light;
+}
+html.dark {
+  --bg: #000319; --fg: #ffffff; --surface: #050822;
+  --pos: #34d399; --neg: #fb7185; --warn: #fbbf24; --high: #fb923c; --low: #7dd3fc;
+  --ring: rgb(255 255 255 / 0.4); --code-bg: #02051a; --code-fg: #e8eaf6;
+  --shadow: 0 30px 80px -40px rgb(0 0 0 / 0.9);
+  color-scheme: dark;
+}
+:root {
+  --fg-3: color-mix(in oklab, var(--fg) 3%, transparent); --fg-5: color-mix(in oklab, var(--fg) 5%, transparent);
+  --fg-8: color-mix(in oklab, var(--fg) 8%, transparent); --fg-10: color-mix(in oklab, var(--fg) 10%, transparent);
+  --fg-15: color-mix(in oklab, var(--fg) 15%, transparent); --fg-25: color-mix(in oklab, var(--fg) 25%, transparent);
+  --fg-35: color-mix(in oklab, var(--fg) 35%, transparent); --fg-45: color-mix(in oklab, var(--fg) 45%, transparent);
+  --fg-55: color-mix(in oklab, var(--fg) 55%, transparent); --fg-65: color-mix(in oklab, var(--fg) 65%, transparent);
+  --fg-80: color-mix(in oklab, var(--fg) 80%, transparent);
+  --lh: 21px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 var(--font-sans); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; border-radius: 8px; }
+code, pre, kbd, textarea { font-family: var(--font-mono); }
+.wrap { width: 100%; max-width: 1240px; margin: 0 auto; padding: 0 16px; }
+@media (min-width: 640px) { .wrap { padding: 0 24px; } }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; font: 500 12px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .18em; color: var(--fg-45); }
+.eyebrow::before { content: ""; width: 24px; height: 1px; background: var(--fg-25); }
+.serif { font-family: var(--font-serif); font-style: italic; font-weight: 400; font-size: 1.06em; letter-spacing: -0.01em; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; height: 40px; padding: 0 18px; border-radius: 999px; font: 600 14px/1 var(--font-sans); cursor: pointer; border: 0; transition: background-color .25s, border-color .25s, color .25s, transform .25s; }
+.btn:active { transform: scale(.97); }
+.btn-primary { background: var(--fg); color: var(--bg); }
+.btn-outline { background: var(--fg-3); color: var(--fg-80); border: 1px solid var(--fg-15); font-weight: 500; }
+.btn-outline:hover { border-color: var(--fg-25); color: var(--fg); }
+.btn svg { width: 16px; height: 16px; flex: none; }
+.icon-btn { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--fg-10); background: var(--fg-3); color: var(--fg-80); cursor: pointer; }
+.icon-btn:hover { border-color: var(--fg-25); color: var(--fg); }
+.icon-btn svg { width: 16px; height: 16px; }
+.theme-toggle .sun { display: none; } html.dark .theme-toggle .sun { display: block; } html.dark .theme-toggle .moon { display: none; }
+.cmd { display: inline-flex; align-items: center; gap: 12px; height: 44px; padding: 0 8px 0 18px; border-radius: 999px; background: var(--fg); color: var(--bg); font: 500 14px/1 var(--font-mono); border: 0; cursor: pointer; }
+.cmd .dollar { opacity: .45; }
+.cmd .copy { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; background: color-mix(in oklab, var(--bg) 12%, transparent); }
+.cmd .copy svg { width: 14px; height: 14px; }
+.cmd.copied .copy { background: var(--pos); color: #fff; }
+.tag { display: inline-flex; align-items: center; gap: 6px; font: 500 11px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .12em; padding: 6px 9px; border-radius: 999px; border: 1px solid var(--fg-10); color: var(--fg-55); white-space: nowrap; }
+.dot { width: 7px; height: 7px; border-radius: 999px; background: currentColor; flex: none; }
+.sev-critical { color: var(--neg); } .sev-high { color: var(--high); } .sev-medium { color: var(--warn); } .sev-low { color: var(--low); }
+
+/* Nav */
+.nav { position: sticky; top: 0; z-index: 20; border-bottom: 1px solid var(--fg-8); background: color-mix(in oklab, var(--bg) 82%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.nav-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 60px; }
+.logo { display: inline-flex; align-items: center; gap: 10px; font: 700 18px/1 var(--font-display); letter-spacing: -0.02em; }
+.logo-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--fg); color: var(--bg); }
+.logo-mark svg { width: 18px; height: 18px; }
+.logo small { font: 500 11px/1 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--fg-45); margin-left: 4px; }
+.nav-actions { display: flex; align-items: center; gap: 6px; }
+.hide-sm { display: none; } @media (min-width: 640px) { .hide-sm { display: inline-flex; } }
+
+/* Header */
+.intro { padding-top: 36px; padding-bottom: 20px; }
+h1 { margin: 14px 0 0; font: 600 clamp(1.9rem, 4vw, 2.75rem)/1.08 var(--font-display); letter-spacing: -0.025em; }
+.intro p { margin: 10px 0 0; max-width: 680px; color: var(--fg-55); font-size: 16px; }
+
+/* Workbench */
+.bench { display: grid; gap: 16px; padding-bottom: 32px; }
+@media (min-width: 1000px) { .bench { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; } }
+.panel { border: 1px solid var(--fg-10); border-radius: 20px; overflow: hidden; box-shadow: var(--shadow); min-width: 0; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid rgb(255 255 255 / .07); background: var(--code-bg); }
+.select { appearance: none; height: 34px; padding: 0 30px 0 12px; border-radius: 999px; border: 1px solid rgb(255 255 255 / .14); background: rgb(255 255 255 / .05) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aab' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center / 14px; color: #e8eaf6; font: 500 13px/1 var(--font-sans); cursor: pointer; }
+.select option { color: #0a0f24; }
+.toolbar .grow { flex: 1; }
+.tb-btn { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid rgb(255 255 255 / .14); background: rgb(255 255 255 / .05); color: rgb(255 255 255 / .8); font: 500 13px/1 var(--font-sans); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.tb-btn:hover { color: #fff; border-color: rgb(255 255 255 / .28); }
+.tb-btn svg { width: 14px; height: 14px; }
+.editor { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); background: var(--code-bg); color: var(--code-fg); height: 560px; }
+@media (max-width: 999px) { .editor { height: 420px; } }
+.gutter { overflow: hidden; padding: 16px 0; min-width: 48px; text-align: right; font: 12.5px/var(--lh) var(--font-mono); color: rgb(255 255 255 / .28); user-select: none; border-right: 1px solid rgb(255 255 255 / .06); }
+.gutter div { position: relative; padding: 0 12px 0 18px; height: var(--lh); }
+.gutter div.hit::before { content: ""; position: absolute; left: 7px; top: 7px; width: 7px; height: 7px; border-radius: 99px; background: var(--c); }
+.gutter div.hit { color: rgb(255 255 255 / .75); }
+.code-area { position: relative; min-width: 0; }
+.bands { position: absolute; inset: 0; overflow: hidden; pointer-events: none; padding: 16px 0; }
+.bands div { position: absolute; left: 0; right: 0; height: var(--lh); background: color-mix(in oklab, var(--c) 16%, transparent); box-shadow: inset 2px 0 0 var(--c); }
+textarea { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; border: 0; outline: none; margin: 0; padding: 16px 16px 16px 14px; background: transparent; color: var(--code-fg); font-size: 12.5px; line-height: var(--lh); white-space: pre; overflow: auto; tab-size: 2; caret-color: #fff; }
+textarea::selection { background: rgb(147 197 253 / .3); }
+.status { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; font: 500 11.5px/1.4 var(--font-mono); color: rgb(255 255 255 / .42); background: var(--code-bg); border-top: 1px solid rgb(255 255 255 / .06); }
+
+/* Results */
+.results { background: color-mix(in oklab, var(--surface) 70%, transparent); }
+html.dark .results { background: rgb(255 255 255 / .015); }
+.res-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; padding: 16px 18px; border-bottom: 1px solid var(--fg-8); }
+.res-head > div:nth-child(2) { flex: 1 1 180px; }
+.grade { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; font: 700 22px/1 var(--font-display); background: var(--fg); color: var(--bg); flex: none; }
+.grade.g-A, .grade.g-B { background: var(--pos); color: #fff; } .grade.g-C { background: var(--warn); color: #1a1205; } .grade.g-D { background: var(--high); color: #fff; } .grade.g-F { background: var(--neg); color: #fff; }
+.res-title { font: 600 16px/1.3 var(--font-display); }
+.res-sub { font-size: 13px; color: var(--fg-45); }
+.counts { display: flex; flex-wrap: wrap; gap: 6px; }
+.list { max-height: 560px; overflow: auto; }
+@media (max-width: 999px) { .list { max-height: none; } }
+.find { display: block; width: 100%; text-align: left; padding: 16px 18px; border: 0; border-bottom: 1px solid var(--fg-8); background: transparent; color: inherit; font: inherit; cursor: pointer; transition: background-color .2s; }
+.find:hover, .find.active { background: var(--fg-3); }
+.find-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.find-top code { font: 500 12.5px/1 var(--font-mono); color: var(--fg-55); }
+.find-top b { font: 600 14.5px/1.35 var(--font-display); }
+.find-top .ln { margin-left: auto; font: 500 12px/1 var(--font-mono); color: var(--fg-45); }
+.find p { margin: 6px 0 0; font-size: 14px; color: var(--fg-65); line-height: 1.55; }
+.find .fix { color: var(--pos); }
+.find code.i { font-size: .88em; padding: 1px 5px; border-radius: 6px; background: var(--fg-5); color: var(--fg-80); }
+.why { margin-top: 8px; font-size: 13px; color: var(--fg-55); }
+.why summary { cursor: pointer; color: var(--fg-65); font-weight: 500; }
+.why pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--code-bg); color: var(--code-fg); font-size: 11.5px; line-height: 1.6; overflow-x: auto; }
+.why pre.bad { box-shadow: inset 2px 0 0 #fb7185; } .why pre.good { box-shadow: inset 2px 0 0 #34d399; }
+.empty { padding: 40px 24px; text-align: center; color: var(--fg-55); }
+.empty b { display: block; color: var(--fg); font: 600 17px/1.3 var(--font-display); margin-bottom: 6px; }
+.res-foot { padding: 16px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; border-top: 1px solid var(--fg-8); }
+.res-foot p { margin: 0; font-size: 13.5px; color: var(--fg-55); flex: 1 1 200px; }
+
+/* Below */
+.below { display: grid; gap: 16px; padding-top: 8px; padding-bottom: 72px; }
+@media (min-width: 900px) { .below { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.note { border: 1px solid var(--fg-8); border-radius: 20px; padding: 20px; background: var(--fg-3); }
+.note h2 { margin: 0; font: 600 16px/1.3 var(--font-display); }
+.note p { margin: 6px 0 0; font-size: 14px; color: var(--fg-55); }
+.note a { text-decoration: underline; text-decoration-color: var(--fg-25); text-underline-offset: 3px; color: var(--fg-80); }
+footer { border-top: 1px solid var(--fg-8); padding: 24px 0; font-size: 13px; color: var(--fg-45); }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+footer a { color: var(--fg-65); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 16px); opacity: 0; pointer-events: none; padding: 10px 16px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 13.5px; font-weight: 500; transition: opacity .2s, transform .2s; z-index: 50; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-bar">
+    <a href="../" class="logo" aria-label="querydig home">
+      <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="10" cy="6" rx="6" ry="2.5"/><path d="M4 6v8c0 1.4 2.7 2.5 6 2.5"/><path d="M16 6v3.5"/><circle cx="17" cy="16" r="3.2"/><path d="m19.4 18.4 2.1 2.1"/></svg></span>
+      querydig <small>playground</small>
+    </a>
+    <div class="nav-actions">
+      <button class="icon-btn theme-toggle" type="button" aria-label="Toggle light and dark theme" id="themeToggle">
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+      <a class="btn btn-outline hide-sm" href="https://github.com/milankatira/querydig" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        Star on GitHub
+      </a>
+      <a class="btn btn-primary" href="../#install">Install</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="wrap intro">
+    <span class="eyebrow">Playground</span>
+    <h1>Find N+1 and slow queries in your <span class="serif">browser</span>.</h1>
+    <p>Paste code from Prisma, Drizzle, Supabase, Mongoose, Django, Rails, Laravel, Spring or raw SQL, or pick an example. querydig runs the same rules as the CLI, right here. Nothing is uploaded.</p>
+  </section>
+
+  <section class="wrap bench" aria-label="Playground">
+    <div class="panel">
+      <div class="toolbar">
+        <label class="sr-only" for="lang">Language</label>
+        <select class="select" id="lang">
+          <option value="typescript">TypeScript</option>
+          <option value="javascript">JavaScript</option>
+          <option value="python">Python</option>
+          <option value="go">Go</option>
+          <option value="java">Java</option>
+          <option value="ruby">Ruby</option>
+          <option value="php">PHP</option>
+        </select>
+        <label class="sr-only" for="example">Example</label>
+        <select class="select" id="example"><option value="">Examples…</option></select>
+        <span class="grow"></span>
+        <button class="tb-btn" type="button" id="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Copy link</button>
+        <button class="tb-btn" type="button" id="clear">Clear</button>
+      </div>
+      <div class="editor">
+        <div class="gutter" id="gutter" aria-hidden="true"></div>
+        <div class="code-area">
+          <div class="bands" id="bands" aria-hidden="true"></div>
+          <label class="sr-only" for="code">Code to analyze</label>
+          <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea>
+        </div>
+      </div>
+      <div class="status"><span id="status">Loading the analyzer…</span><span id="pos">Ln 1</span></div>
+    </div>
+
+    <div class="panel results" aria-live="polite">
+      <div class="res-head">
+        <div class="grade" id="grade">–</div>
+        <div><div class="res-title" id="resTitle">Analyzing…</div><div class="res-sub" id="resSub">&nbsp;</div></div>
+        <div class="counts" id="counts"></div>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="res-foot">
+        <p>Scan your whole repo, with every file and language, in about a second:</p>
+        <button class="cmd" type="button" data-copy="npx querydig" aria-label="Copy command: npx querydig">
+          <span><span class="dollar">$ </span>npx querydig</span>
+          <span class="copy" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap below">
+    <div class="note"><h2>Runs in your browser</h2><p>The analyzer is compiled to WebAssembly and runs on this page. Your code never leaves the tab.</p></div>
+    <div class="note"><h2>One file at a time</h2><p>The playground checks a single snippet. The CLI also follows queries across a whole project, gates pull requests and can check findings against a live replica. <a href="../#ci">See CI setup</a>.</p></div>
+    <div class="note"><h2>In your editor and AI assistant</h2><p>Get the same findings from the <a href="https://github.com/milankatira/querydig#eslint-plugin" target="_blank" rel="noopener">ESLint plugin</a> or let Claude, Cursor or Copilot fix them through the <a href="../#mcp">MCP server</a>.</p></div>
+  </section>
+</main>
+
+<footer><div class="wrap"><span>querydig is MIT licensed open source.</span><span><a href="../">Home</a> · <a href="https://github.com/milankatira/querydig" target="_blank" rel="noopener">GitHub</a> · <a href="https://www.npmjs.com/package/querydig" target="_blank" rel="noopener">npm</a></span></div></footer>
+<div class="toast" id="toast" role="status"></div>
+
+<!-- Examples: raw text, so code can contain anything except a closing script tag. -->
+<script type="text/plain" data-ex="prisma" data-lang="typescript" data-label="Prisma · Next.js server action">import { PrismaClient } from '@prisma/client';
+const prisma = new PrismaClient();
+
+// Next.js server action: one query for the orders, then one per order
+export async function ordersWithCustomers() {
+  'use server';
+  const orders = await prisma.order.findMany({ where: { status: 'open' }, take: 100 });
+  for (const order of orders) {
+    order.customer = await prisma.user.findUnique({ where: { id: order.userId } });
+  }
+  return orders;
+}
+
+// Loads the whole table
+export async function allProducts() {
+  return prisma.product.findMany();
+}
+</script>
+<script type="text/plain" data-ex="drizzle" data-lang="typescript" data-label="Drizzle">import { eq, ilike } from 'drizzle-orm';
+import { db } from './db';
+import { users, posts } from './schema';
+
+export async function authorsWithPosts() {
+  const authors = await db.select().from(users).where(eq(users.active, true));
+  return Promise.all(authors.map(async (a) => ({
+    ...a,
+    posts: await db.query.posts.findMany({ where: eq(posts.authorId, a.id), limit: 5 }),
+  })));
+}
+
+export async function search(term: string) {
+  return db.select().from(users).where(ilike(users.name, `%${term}%`)).limit(20);
+}
+
+export async function page(n: number) {
+  return db.select().from(posts).orderBy(posts.id).limit(50).offset(n * 50);
+}
+</script>
+<script type="text/plain" data-ex="supabase" data-lang="typescript" data-label="Supabase">import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_KEY!);
+
+export async function closeOrders(ids: string[]) {
+  for (const id of ids) {
+    await supabase.from('orders').update({ status: 'closed' }).eq('id', id);
+  }
+}
+
+export async function ordersWithItems() {
+  const { data: orders } = await supabase.from('orders').select('*').order('created_at');
+  for (const o of orders ?? []) {
+    o.items = (await supabase.from('items').select('*').eq('order_id', o.id)).data;
+  }
+  return orders;
+}
+</script>
+<script type="text/plain" data-ex="mongoose" data-lang="javascript" data-label="Mongoose">import mongoose from 'mongoose';
+import { User, Order, Product } from './models';
+
+export async function listOrdersWithUsers() {
+  const orders = await Order.find({ status: 'open' });
+  for (const o of orders) {
+    o.user = await User.findById(o.userId);
+  }
+  return orders;
+}
+
+export async function search(q) {
+  return User.find({ name: { $regex: q, $options: 'i' } }).sort({ createdAt: -1 }).lean();
+}
+
+export async function page(n) {
+  return Product.find({ category: 'x' }).skip(n * 50).limit(50).lean();
+}
+</script>
+<script type="text/plain" data-ex="django" data-lang="python" data-label="Django">from myapp.models import Author, Book
+
+def books_by_author():
+    result = {}
+    for author in Author.objects.all():
+        result[author.name] = list(Book.objects.filter(author=author))
+    return result
+
+def first_ten():
+    return [Book.objects.get(pk=i) for i in range(10)]
+
+def has_books(author):
+    return Book.objects.filter(author=author).count() > 0
+</script>
+<script type="text/plain" data-ex="rails" data-lang="ruby" data-label="Rails">class OrdersController < ApplicationController
+  def summary
+    @users = User.where(active: true)
+    @users.each do |user|
+      user.orders.where(status: 'paid').sum(:total)
+    end
+  end
+
+  def reindex
+    Order.all.each do |order|
+      SearchIndex.update(order)
+    end
+  end
+
+  def show
+    @order = Order.find(params[:id])
+    head :no_content if @order.line_items.count == 0
+  end
+end
+</script>
+<script type="text/plain" data-ex="laravel" data-lang="php" data-label="Laravel"><?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Order;
+use App\Models\User;
+
+class OrderController extends Controller
+{
+    public function index()
+    {
+        $users = User::where('active', true)->get();
+        foreach ($users as $user) {
+            $user->orders()->where('status', 'paid')->get();
+        }
+
+        foreach (User::all() as $u) {
+            $u->touch();
+        }
+
+        if (Order::where('status', 'open')->count() > 0) {
+            return response()->json(['open' => true]);
+        }
+    }
+}
+</script>
+<script type="text/plain" data-ex="spring" data-lang="java" data-label="Spring Data JPA">import java.util.List;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Service;
+
+interface OrderRepository extends JpaRepository<Order, Long> {
+  List<Order> findByCustomerId(Long customerId);
+}
+
+@Service
+public class OrderService {
+  private final OrderRepository orderRepository;
+  private final CustomerRepository customerRepository;
+
+  public OrderService(OrderRepository o, CustomerRepository c) {
+    this.orderRepository = o;
+    this.customerRepository = c;
+  }
+
+  public void revenuePerCustomer() {
+    List<Customer> customers = customerRepository.findAll();
+    for (Customer c : customers) {
+      List<Order> orders = orderRepository.findByCustomerId(c.getId());
+    }
+  }
+}
+</script>
+<script type="text/plain" data-ex="gorm" data-lang="go" data-label="Go · GORM">package repo
+
+import "gorm.io/gorm"
+
+func OrdersWithUsers(db *gorm.DB) ([]Order, error) {
+	var orders []Order
+	db.Where("status = ?", "open").Find(&orders)
+	for i := range orders {
+		db.First(&orders[i].User, orders[i].UserID)
+	}
+	return orders, nil
+}
+
+func SaveAll(db *gorm.DB, items []Item) {
+	for _, it := range items {
+		db.Save(&it)
+	}
+}
+</script>
+<script type="text/plain" data-ex="sql" data-lang="typescript" data-label="Raw SQL (pg)">import { Pool } from 'pg';
+const pool = new Pool();
+
+export async function report(term: string, page: number) {
+  const { rows: users } = await pool.query('SELECT * FROM users WHERE active = true');
+  for (const u of users) {
+    await pool.query('SELECT * FROM orders WHERE user_id = $1', [u.id]);
+  }
+  await pool.query("SELECT id FROM products WHERE name LIKE '%' || $1", [term]);
+  await pool.query('SELECT id FROM products ORDER BY RAND() LIMIT 5');
+  await pool.query('SELECT id FROM events ORDER BY id LIMIT 50 OFFSET $1', [page * 50]);
+}
+</script>
+
+<script type="module">
+import { init, analyze, RULES, VERSION } from './querydig.js';
+
+const $ = (id) => document.getElementById(id);
+const code = $('code'), lang = $('lang'), example = $('example'), gutter = $('gutter'), bands = $('bands');
+const RULE = new Map(RULES.map((r) => [r.id, r]));
+const SEV_VAR = { critical: 'var(--neg)', high: 'var(--high)', medium: 'var(--warn)', low: 'var(--low)', info: 'var(--fg-45)' };
+const SEV_ORDER = ['critical', 'high', 'medium', 'low'];
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code class="i">$1</code>');
+
+// ---------- theme ----------
+$('themeToggle').addEventListener('click', () => {
+  const dark = !document.documentElement.classList.contains('dark');
+  document.documentElement.classList.toggle('dark', dark);
+  try { localStorage.setItem('querydig-theme', dark ? 'dark' : 'light'); } catch (e) {}
+});
+
+// ---------- toast + copy ----------
+let tt;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1600); }
+async function copy(text) { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } }
+document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+  if (await copy(b.dataset.copy)) { b.classList.add('copied'); toast('Copied'); setTimeout(() => b.classList.remove('copied'), 1600); }
+}));
+
+// ---------- examples ----------
+const EXAMPLES = [...document.querySelectorAll('script[data-ex]')].map((s) => ({ id: s.dataset.ex, lang: s.dataset.lang, label: s.dataset.label, code: s.textContent.replace(/^\n/, '') }));
+for (const e of EXAMPLES) example.insertAdjacentHTML('beforeend', `<option value="${e.id}">${esc(e.label)}</option>`);
+function loadExample(id) {
+  const e = EXAMPLES.find((x) => x.id === id) ?? EXAMPLES[0];
+  lang.value = e.lang; code.value = e.code; example.value = e.id;
+  run();
+}
+example.addEventListener('change', () => { if (example.value) loadExample(example.value); });
+
+// ---------- share links: #l=<lang>&c=<deflate-raw, base64url> ----------
+const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+async function pack(text) {
+  const bytes = new TextEncoder().encode(text);
+  if (!('CompressionStream' in window)) return 'p' + b64(bytes);
+  const out = await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+  return 'z' + b64(new Uint8Array(out));
+}
+async function unpack(s) {
+  const bytes = unb64(s.slice(1));
+  if (s[0] === 'p') return new TextDecoder().decode(bytes);
+  const out = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+  return new TextDecoder().decode(out);
+}
+$('share').addEventListener('click', async () => {
+  const hash = `#l=${lang.value}&c=${await pack(code.value)}`;
+  history.replaceState(null, '', hash);
+  toast((await copy(location.href)) ? 'Link copied' : 'Link is in the address bar');
+});
+$('clear').addEventListener('click', () => { code.value = ''; example.value = ''; history.replaceState(null, '', location.pathname); run(); code.focus(); });
+
+// ---------- editor chrome ----------
+const LH = 21;
+let marks = new Map();
+function paintGutter() {
+  const n = code.value.split('\n').length;
+  let h = '';
+  for (let i = 1; i <= n; i++) {
+    const m = marks.get(i);
+    h += m ? `<div class="hit" style="--c:${SEV_VAR[m]}">${i}</div>` : `<div>${i}</div>`;
+  }
+  gutter.innerHTML = h;
+  bands.innerHTML = [...marks].map(([ln, sev]) => `<div style="top:${16 + (ln - 1) * LH}px;--c:${SEV_VAR[sev]}"></div>`).join('');
+  sync();
+}
+function sync() { gutter.scrollTop = code.scrollTop; bands.style.transform = `translateY(${-code.scrollTop}px)`; }
+code.addEventListener('scroll', sync);
+code.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '  '); }
+});
+function updatePos() { const ln = code.value.slice(0, code.selectionStart).split('\n').length; $('pos').textContent = `Ln ${ln}`; }
+code.addEventListener('keyup', updatePos); code.addEventListener('click', updatePos);
+function goToLine(ln) {
+  const lines = code.value.split('\n');
+  const start = lines.slice(0, ln - 1).reduce((a, l) => a + l.length + 1, 0);
+  code.focus();
+  code.setSelectionRange(start, start + (lines[ln - 1]?.length ?? 0));
+  code.scrollTop = Math.max(0, (ln - 4) * LH);
+  updatePos();
+}
+
+// ---------- analysis ----------
+let seq = 0, timer;
+code.addEventListener('input', () => { clearTimeout(timer); example.value = ''; paintGutter(); timer = setTimeout(run, 300); });
+lang.addEventListener('change', run);
+
+async function run() {
+  const id = ++seq;
+  const src = code.value;
+  if (!src.trim()) { render({ findings: [], grade: '–', score: 0, ms: 0 }, true); return; }
+  try {
+    const res = await analyze(src, lang.value);
+    if (id !== seq) return;
+    render(res, false);
+    $('status').textContent = `querydig ${VERSION} · ${res.findings.length} finding${res.findings.length === 1 ? '' : 's'} in ${res.ms} ms`;
+  } catch (e) {
+    if (id !== seq) return;
+    $('status').textContent = `Could not analyze: ${e.message}`;
+  }
+}
+
+function render(res, empty) {
+  const f = res.findings;
+  marks = new Map();
+  for (const x of f) {
+    const prev = marks.get(x.line);
+    if (!prev || SEV_ORDER.indexOf(x.severity) < SEV_ORDER.indexOf(prev)) marks.set(x.line, x.severity);
+  }
+  paintGutter();
+  const g = $('grade');
+  g.className = 'grade' + (empty ? '' : ` g-${res.grade}`);
+  g.textContent = empty ? '–' : res.grade;
+  $('resTitle').textContent = empty ? 'Paste some code' : f.length ? `${f.length} slow query pattern${f.length === 1 ? '' : 's'} found` : 'No slow query patterns found';
+  $('resSub').textContent = empty ? 'or pick an example above' : `Query health ${res.grade} (${res.score}/100) for this snippet`;
+  const by = {}; for (const x of f) by[x.severity] = (by[x.severity] ?? 0) + 1;
+  $('counts').innerHTML = SEV_ORDER.filter((s) => by[s]).map((s) => `<span class="tag sev-${s}"><span class="dot"></span>${by[s]} ${s}</span>`).join('');
+  if (!f.length) {
+    $('list').innerHTML = empty
+      ? '<div class="empty"><b>Nothing to check yet</b>Paste ORM or SQL code on the left, or choose an example.</div>'
+      : '<div class="empty"><b>Looks good</b>No N+1, unbounded or index-hostile queries in this snippet. The CLI checks your whole project, across files.</div>';
+    return;
+  }
+  $('list').innerHTML = f.map((x, i) => {
+    const r = RULE.get(x.ruleId);
+    const ex = r?.example ? `<pre class="bad">${esc(r.example.bad)}</pre><pre class="good">${esc(r.example.good)}</pre>` : '';
+    return `<button class="find" type="button" data-line="${x.line}" data-i="${i}">
+      <div class="find-top"><span class="tag sev-${x.severity}"><span class="dot"></span>${x.severity}</span><code>${x.ruleId}</code><b>${esc(x.title)}</b><span class="ln">line ${x.line}</span></div>
+      <p>${inline(x.message)}</p>
+      ${x.fix ? `<p class="fix">fix: ${inline(x.fix)}</p>` : ''}
+      ${r ? `<details class="why"><summary>Why is this slow?</summary><p>${inline(r.why)}</p>${ex}</details>` : ''}
+    </button>`;
+  }).join('');
+}
+$('list').addEventListener('click', (e) => {
+  if (e.target.closest('details')) return;
+  const b = e.target.closest('.find');
+  if (!b) return;
+  document.querySelectorAll('.find.active').forEach((x) => x.classList.remove('active'));
+  b.classList.add('active');
+  goToLine(Number(b.dataset.line));
+});
+
+// ---------- start ----------
+(async () => {
+  const m = /^#l=([a-z]+)&c=([A-Za-z0-9_-]+)$/.exec(location.hash);
+  if (m && [...lang.options].some((o) => o.value === m[1])) {
+    try { lang.value = m[1]; code.value = await unpack(m[2]); } catch { code.value = ''; }
+  }
+  if (!code.value) { const e = EXAMPLES[0]; lang.value = e.lang; code.value = e.code; example.value = e.id; }
+  paintGutter();
+  try { await init('./wasm'); } catch (e) { $('status').textContent = `Could not load the analyzer: ${e.message}`; return; }
+  run();
+})();
+</script>
+</body>
+</html>

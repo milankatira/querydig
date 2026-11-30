@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "rootDir": "src", "outDir": "dist", "emitDeclarationOnly": true, "declaration": true },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/browser.ts", "src/browser-node-stub.ts", "src/hash.browser.ts"]
 }
