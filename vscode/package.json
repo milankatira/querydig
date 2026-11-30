@@ -1,0 +1,116 @@
+{
+  "name": "querydig",
+  "displayName": "querydig: N+1 & Slow Query Finder",
+  "description": "Find N+1, unbounded and index-hostile database queries as you type. Prisma, Drizzle, Supabase, Mongoose, Django, SQLAlchemy, Rails, Laravel, Spring Data, GORM and raw SQL in JS/TS, Python, Go, Java, Ruby and PHP.",
+  "version": "0.1.0",
+  "publisher": "milankatira",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "homepage": "https://milankatira.github.io/querydig/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/milankatira/querydig.git",
+    "directory": "vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/milankatira/querydig/issues"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Linters",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "n+1",
+    "sql",
+    "database",
+    "performance",
+    "prisma",
+    "drizzle",
+    "supabase",
+    "mongoose",
+    "mongodb",
+    "django",
+    "rails",
+    "laravel",
+    "orm",
+    "slow query"
+  ],
+  "galleryBanner": {
+    "color": "#000319",
+    "theme": "dark"
+  },
+  "main": "./dist/extension.cjs",
+  "activationEvents": [
+    "onLanguage:javascript",
+    "onLanguage:javascriptreact",
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact",
+    "onLanguage:python",
+    "onLanguage:go",
+    "onLanguage:java",
+    "onLanguage:ruby",
+    "onLanguage:php"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "querydig.scanWorkspace",
+        "title": "querydig: Scan Workspace"
+      },
+      {
+        "command": "querydig.explainRule",
+        "title": "querydig: Explain Rule"
+      }
+    ],
+    "configuration": {
+      "title": "querydig",
+      "properties": {
+        "querydig.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check open files for slow database queries."
+        },
+        "querydig.minSeverity": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ],
+          "default": "low",
+          "description": "Hide findings below this severity. Overrides minSeverity in querydig.config.json when set to anything other than low."
+        },
+        "querydig.includeTests": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also check tests, fixtures, migrations and seeds."
+        },
+        "querydig.runOn": {
+          "type": "string",
+          "enum": [
+            "type",
+            "save"
+          ],
+          "default": "type",
+          "description": "Check while typing, or only when a file is saved."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "package": "npm run build && vsce package --no-dependencies",
+    "publish:vsce": "vsce publish --no-dependencies",
+    "publish:ovsx": "ovsx publish --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/vscode": "1.90.0",
+    "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^3.2.0",
+    "ovsx": "^0.10.0"
+  }
+}

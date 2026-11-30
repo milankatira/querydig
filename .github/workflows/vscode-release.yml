@@ -1,0 +1,36 @@
+name: vscode-release
+# Publishes the editor extension (vscode/) to the VS Code Marketplace and Open VSX.
+# Tag vscode-vX.Y.Z after bumping vscode/package.json. Needs repo secrets VSCE_PAT and OVSX_PAT.
+on:
+  push:
+    tags: ['vscode-v*.*.*']
+  workflow_dispatch:
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: vscode
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci
+        working-directory: .
+      - run: npm ci
+      - name: Check the tag matches vscode/package.json
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v=$(node -p 'require("./package.json").version')
+          [ "vscode-v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match version $v"; exit 1; }
+      - run: npm run package
+      - name: Integration tests (headless VS Code)
+        run: xvfb-run -a node test/run.mjs
+      - name: Publish to the VS Code Marketplace
+        run: npx vsce publish --no-dependencies --packagePath *.vsix
+        env: { VSCE_PAT: '${{ secrets.VSCE_PAT }}' }
+      - name: Publish to Open VSX
+        run: npx ovsx publish *.vsix
+        env: { OVSX_PAT: '${{ secrets.OVSX_PAT }}' }
