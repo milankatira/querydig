@@ -2,7 +2,7 @@
   "name": "querydig",
   "displayName": "querydig: N+1 & Slow Query Finder",
   "description": "Find N+1, unbounded and index-hostile database queries as you type. Prisma, Drizzle, Supabase, Mongoose, Django, SQLAlchemy, Rails, Laravel, Spring Data, GORM and raw SQL in JS/TS, Python, Go, Java, Ruby and PHP.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "milankatira",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -110,7 +110,7 @@
   "devDependencies": {
     "@types/vscode": "1.90.0",
     "@vscode/test-electron": "^2.5.2",
-    "@vscode/vsce": "^3.2.0",
+    "@vscode/vsce": "^4.1.1",
     "ovsx": "^0.10.0"
   }
 }

@@ -1,6 +1,8 @@
 name: vscode-release
 # Publishes the editor extension (vscode/) to the VS Code Marketplace and Open VSX.
-# Tag vscode-vX.Y.Z after bumping vscode/package.json. Needs repo secrets VSCE_PAT and OVSX_PAT.
+# Tag vscode-vX.Y.Z after bumping vscode/package.json.
+# Marketplace: trusted publishing (OIDC), no token. The publisher has a trusted-publishing policy for
+# milankatira/querydig, workflow vscode-release.yml. Open VSX: needs the OVSX_PAT secret (skipped without it).
 on:
   push:
     tags: ['vscode-v*.*.*']
@@ -10,6 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write   # OIDC token for Marketplace trusted publishing
+    env:
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
     defaults:
       run:
         working-directory: vscode
@@ -28,9 +33,8 @@ jobs:
       - run: npm run package
       - name: Integration tests (headless VS Code)
         run: xvfb-run -a node test/run.mjs
-      - name: Publish to the VS Code Marketplace
-        run: npx vsce publish --no-dependencies --packagePath *.vsix
-        env: { VSCE_PAT: '${{ secrets.VSCE_PAT }}' }
+      - name: Publish to the VS Code Marketplace (trusted publishing)
+        run: npx vsce publish --oidc --no-dependencies --packagePath *.vsix
       - name: Publish to Open VSX
+        if: env.OVSX_PAT != ''
         run: npx ovsx publish *.vsix
-        env: { OVSX_PAT: '${{ secrets.OVSX_PAT }}' }

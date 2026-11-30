@@ -25,6 +25,15 @@ await build({
   define: { 'import.meta.url': '__qd_import_meta_url', __QUERYDIG_VERSION__: JSON.stringify(version) },
   banner: { js: 'const __qd_import_meta_url = require("url").pathToFileURL(__filename).href;' },
   nodePaths: [join(repo, 'node_modules')],
+  plugins: [{
+    name: 'extension-shims',
+    setup(b) {
+      // src/parser.ts (the CLI's grammar loader) requires web-tree-sitter at runtime, which an
+      // installed extension can't resolve: swap it for a stub; the extension uses ./src/parser.ts.
+      const cliParser = join(repo, 'src');
+      b.onResolve({ filter: /\/parser\.js$/ }, (a) => (a.resolveDir === cliParser ? { path: join(here, 'src/cli-parser-stub.ts') } : undefined));
+    },
+  }],
   logLevel: 'info',
 });
 
