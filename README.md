@@ -8,6 +8,10 @@
 
 **Find slow, N+1 and unoptimized database queries before they reach production.**
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/milankatira/querydig/main/docs/demo.gif" alt="Running npx querydig on a sample app: it lists N+1 and slow queries across JS, Python, Go, Java, Ruby and PHP with a fix for each, then a summary and query health grade" width="820">
+</p>
+
 querydig is a zero-config CLI that statically scans your code for MongoDB and SQL query anti-patterns: N+1 queries, nested queries over results (N²), writes in loops, unbounded reads, unanchored regexes, `skip()`/`OFFSET` pagination, non-sargable SQL and more. Each finding gets a severity (**critical / high / medium / low**), the exact location, why it's slow and how to fix it.
 
 ```bash
@@ -405,6 +409,21 @@ pre-commit:
 More templates in [`examples/ci`](examples/ci).
 
 ## How querydig compares
+
+### How is this different from Bullet, nplusone, Debugbar or an APM?
+
+They're great, and you should keep using them. They work at **runtime**: they see the requests you actually make, with the data you actually have.
+
+querydig works on **source code**: it checks every code path on every pull request, before anything runs, across JS/TS, Python, Go, Java, Ruby and PHP in one tool. The trade-off is that static analysis can't know your table sizes, so it ranks findings by severity, and [live mode](#live-mode-evidence-from-your-database) checks them against your real database's query plans.
+
+| | Runtime detectors (Bullet, nplusone, Laravel `preventLazyLoading`, Debugbar) | APM (Datadog, New Relic, Sentry) | querydig |
+|---|---|---|---|
+| When it finds problems | While you run the code | In production, after users feel it | On every PR, before anything runs |
+| Coverage | Paths you execute | Paths users hit | Every path in the code |
+| Stacks | One framework each | Any | 7 languages, 20+ ORMs and drivers |
+| Knows table sizes | Partly | Yes | With `--uri` live mode |
+
+### Feature comparison
 
 | | How it works | Languages / ORMs | N+1 | MongoDB | Live DB evidence | Auto-fix | MCP |
 |---|---|---|---|---|---|---|---|
