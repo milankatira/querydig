@@ -388,7 +388,7 @@ npx -y querydig --baseline .querydig-baseline.json --fail-on high
 ```yaml
 repos:
   - repo: https://github.com/milankatira/querydig
-    rev: v0.10.0
+    rev: v0.10.1
     hooks:
       - id: querydig
 ```
