@@ -5,6 +5,7 @@
 [![license](https://img.shields.io/npm/l/querydig)](LICENSE)
 [![GitHub Action](https://img.shields.io/badge/GitHub_Action-querydig-2088FF?logo=githubactions&logoColor=white)](#github-action)
 [![MCP](https://img.shields.io/badge/MCP-server-8A2BE2)](#ai-assistants-mcp-server)
+[![VS Code extension](https://img.shields.io/visual-studio-marketplace/v/milanKatira.querydig?label=VS%20Code&logo=visualstudiocode&logoColor=white&color=0098FF)](https://marketplace.visualstudio.com/items?itemName=milanKatira.querydig)
 
 **Find slow, N+1 and unoptimized database queries before they reach production.**
 
@@ -18,7 +19,7 @@ querydig is a zero-config CLI that statically scans your code for MongoDB and SQ
 npx querydig            # scan the current directory
 ```
 
-Or paste code into the **[browser playground](https://milankatira.github.io/querydig/playground/)**: same rules, nothing to install, nothing uploaded.
+Or paste code into the **[browser playground](https://milankatira.github.io/querydig/playground/)**: same rules, nothing to install, nothing uploaded. Or get findings as you type with the **[VS Code extension](https://marketplace.visualstudio.com/items?itemName=milanKatira.querydig)**.
 
 - **Runs locally.** No account, no server, your code never leaves the machine.
 - **Fast.** Tree-sitter (WASM) parsing in a worker pool: about 2,000 files in under 1 second.
@@ -26,7 +27,7 @@ Or paste code into the **[browser playground](https://milankatira.github.io/quer
 - **Multi-database.** MongoDB (Mongoose, native driver, PyMongo/Motor, mongo-go-driver) and SQL (Prisma, Drizzle, Kysely, Supabase, TypeORM, Sequelize, pg/mysql2/knex raw, Django ORM, SQLAlchemy, DB-API cursors, GORM/xorm, `database/sql`, Spring Data JPA, Hibernate, JDBC/JdbcTemplate, jOOQ, ActiveRecord, Sequel, Laravel Eloquent/Query Builder, Doctrine, PDO/mysqli). MongoDB also via the Java driver, Spring Data MongoDB, Mongoid and the MongoDB PHP library.
 - **Live evidence (optional).** Point `--uri` at a MongoDB or Postgres replica to confirm full scans, missing and unused indexes, and slow queries.
 - **CI-ready.** [GitHub Action](#github-action) with PR comments, `--fail-on`, baselines, `--diff`, SARIF for GitHub code scanning, HTML report.
-- **In your editor.** [ESLint plugin](#eslint-plugin) for JS/TS, and an [MCP server](#ai-assistants-mcp-server) so AI assistants can fix and verify queries.
+- **In your editor.** [VS Code extension](#vs-code-extension) for every language, [ESLint plugin](#eslint-plugin) for JS/TS, and an [MCP server](#ai-assistants-mcp-server) so AI assistants can fix and verify queries.
 
 > Requires Node.js 22.12+.
 
@@ -118,6 +119,27 @@ npm i -D querydig
 | SQ011 | medium | SQL | `include` (Prisma) / `with` (Drizzle) nested 3+ levels deep on a list query |
 
 Built-in noise control: `while`/`for {}` polling loops, batching loops (`skip`/`offset` in the loop), loops over collections or model classes, and array helpers like `arr.find(x => …)` or Python `str.find()` are not flagged.
+
+## VS Code extension
+
+**Catch the N+1 while you type it.** A query in a loop is underlined the moment you write it, with the reason and the fix on hover.
+
+<p align="center"><img src="vscode/media/hover.png" alt="querydig in VS Code: a Prisma query inside a loop is underlined, and the hover explains the N+1 and offers quick fixes" width="560"></p>
+
+**[Install from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=milanKatira.querydig)**, or run:
+
+```bash
+code --install-extension milanKatira.querydig
+```
+
+Diagnostics as you type in JS/TS, Python, Go, Java, Ruby and PHP, no CLI or Node setup needed:
+
+- **Inline findings**: critical ones show as errors, high ones as warnings, each with the reason and the fix.
+- **Quick fixes**: safe rewrites (`.lean()`, `exists()`, `find_each`, `lazy()`…), "Ignore this rule on this line" and "Explain rule".
+- **Workspace scan** from the status bar, with your query health grade.
+- Reads `querydig.config.json` and `// querydig-ignore` comments, and runs entirely inside the editor.
+
+Settings: `querydig.enable`, `querydig.minSeverity`, `querydig.includeTests`, `querydig.runOn` (`type` or `save`). See the [extension README](vscode/README.md).
 
 ## ESLint plugin
 
