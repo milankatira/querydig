@@ -19,7 +19,7 @@ export function renderSarif(s: ScanSummary): string {
         driver: {
           name: 'querydig',
           version: s.version,
-          informationUri: 'https://www.npmjs.com/package/querydig',
+          informationUri: 'https://milankatira.github.io/querydig/',
           rules: rules.map((r) => ({
             id: r.id,
             name: r.name,
@@ -45,6 +45,9 @@ export function renderSarif(s: ScanSummary): string {
   return JSON.stringify(sarif, null, 2);
 }
 
+/** Shown under every Markdown report (PR comments, job summaries), so reviewers can find the tool. */
+export const MD_FOOTER = '<sub>Found by [querydig](https://milankatira.github.io/querydig/?utm_source=pr-comment) · free, open-source N+1 and slow query finder · try it: `npx querydig`</sub>';
+
 const EMOJI: Record<Severity, string> = { critical: '🔴', high: '🟠', medium: '🟡', low: '🔵', info: '⚪' };
 
 export function renderMarkdown(s: ScanSummary, limit = 50): string {
@@ -59,6 +62,8 @@ export function renderMarkdown(s: ScanSummary, limit = 50): string {
   o.push('');
   if (!s.findings.length) {
     o.push('✅ No query performance issues found.');
+    o.push('');
+    o.push(MD_FOOTER);
     return o.join('\n');
   }
   o.push('| | Rule | Location | Issue |');
@@ -76,5 +81,7 @@ export function renderMarkdown(s: ScanSummary, limit = 50): string {
     if (r) o.push(`- **${r.id} ${r.title}** — ${r.fix}`);
   }
   o.push('\n</details>');
+  o.push('');
+  o.push(MD_FOOTER);
   return o.join('\n');
 }

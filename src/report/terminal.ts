@@ -26,6 +26,7 @@ export function renderTerminal(s: ScanSummary, opts: { limit?: number; verbose?:
   if (!s.findings.length) {
     out.push(pc.green(pc.bold('✔ No query performance issues found.')));
     if (s.suppressedByBaseline) out.push(pc.dim(`  (${s.suppressedByBaseline} known issue(s) hidden by baseline)`));
+    if (!process.env.CI) out.push(pc.dim(`  Show off your ${s.grade}: npx querydig badge --write`));
     out.push('');
     return out.join('\n');
   }
@@ -50,6 +51,7 @@ export function renderTerminal(s: ScanSummary, opts: { limit?: number; verbose?:
   if (opts.verbose) for (const e of s.errors) out.push(pc.dim(`    ${e.file}: ${e.error}`));
   out.push(pc.dim('  Explain a rule: npx querydig explain <RULE>'));
   out.push(pc.dim('  Show your grade in the README: npx querydig badge'));
+  if (!process.env.CI) out.push(pc.dim('  Found something real? A ★ helps others find querydig: https://github.com/milankatira/querydig'));
   out.push('');
   return out.join('\n');
 }
