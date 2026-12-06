@@ -1,0 +1,21 @@
+name: Missed query or unsupported ORM
+description: An N+1 or slow query querydig didn't flag, or a library it doesn't recognise
+labels: [detection]
+body:
+  - type: input
+    id: lib
+    attributes: { label: Language and library, placeholder: "TypeScript + Drizzle, Python + Peewee, ..." }
+    validations: { required: true }
+  - type: textarea
+    id: code
+    attributes: { label: Code that should be flagged, description: The smallest snippet. Remove anything private., render: text }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: What you expected, placeholder: "QD001: query inside a loop" }
+  - type: checkboxes
+    id: pr
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to send the fix myself (see CONTRIBUTING.md, "Add a query method or ORM")

@@ -20,7 +20,14 @@ const program = new Command();
 program
   .name('querydig')
   .description('Find slow, N+1 and unoptimized database queries (MongoDB, SQL) in JS/TS, Python, Go, Java, Ruby and PHP code.')
-  .version(VERSION);
+  .version(VERSION)
+  .addHelpText('after', `
+Also available:
+  VS Code extension   https://marketplace.visualstudio.com/items?itemName=milanKatira.querydig
+  Claude Code plugin  claude plugin marketplace add milankatira/querydig
+                      claude plugin install querydig@querydig-tools
+  GitHub Action       uses: milankatira/querydig@v0
+  Rules and guides    https://milankatira.github.io/querydig/rules/`);
 
 program
   .command('scan', { isDefault: true })
@@ -230,6 +237,7 @@ program
       console.log(pc.green('\nAfter'));
       console.log(r.example.good.replace(/^/gm, '  ') + '\n');
     }
+    console.log(pc.dim(`More: https://milankatira.github.io/querydig/rules/${r.id.toLowerCase()}/\n`));
   });
 
 program

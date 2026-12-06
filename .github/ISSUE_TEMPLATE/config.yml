@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Try a snippet in the browser playground
+    url: https://milankatira.github.io/querydig/playground/
+    about: Check what querydig reports before opening an issue.

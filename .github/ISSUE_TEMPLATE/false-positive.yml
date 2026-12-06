@@ -1,0 +1,18 @@
+name: False positive
+description: querydig flagged code that isn't slow
+labels: [false positive]
+body:
+  - type: input
+    id: rule
+    attributes: { label: Rule id, placeholder: QD001 }
+    validations: { required: true }
+  - type: textarea
+    id: code
+    attributes: { label: The code it flagged, description: The smallest snippet that reproduces it. Remove anything private., render: text }
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes: { label: Why it isn't a problem, placeholder: "e.g. the loop runs at most 3 times / this is a batch job / the method isn't a database call" }
+  - type: input
+    id: version
+    attributes: { label: querydig version, placeholder: "npx querydig --version" }

@@ -88,6 +88,8 @@ npm i -D querydig
 
 ## Rules
 
+Every rule has a page with the why, the fix and a before/after example: **[rule reference](https://milankatira.github.io/querydig/rules/)**. Guides per ORM: [Prisma](https://milankatira.github.io/querydig/n-plus-one/prisma/), [Django](https://milankatira.github.io/querydig/n-plus-one/django/), [Rails](https://milankatira.github.io/querydig/n-plus-one/rails/), [Laravel](https://milankatira.github.io/querydig/n-plus-one/laravel/) and [more](https://milankatira.github.io/querydig/n-plus-one/).
+
 | ID | Severity | DB | Detects |
 |---|---|---|---|
 | QD001 | high (critical when nested) | any | Query inside a loop / `.map` / comprehension (N+1) |
