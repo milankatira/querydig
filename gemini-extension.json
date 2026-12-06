@@ -1,6 +1,6 @@
 {
   "name": "querydig",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "description": "Find, fix and verify N+1 and slow MongoDB/SQL queries in JS/TS, Python, Go, Java, Ruby and PHP.",
   "mcpServers": {
     "querydig": {
