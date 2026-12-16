@@ -121,7 +121,12 @@ runs:
         # shellcheck disable=SC2206
         [ -n "$QD_ARGS" ] && common+=($QD_ARGS)
 
-        qd() { npx -y "querydig@${QD_VERSION}" "$@"; }
+        # live mode needs a database driver; querydig no longer installs them by default
+        if [ -n "$QUERYDIG_DB_URI" ]; then
+          qd() { npx -y -p "querydig@${QD_VERSION}" -p mongodb -p pg querydig "$@"; }
+        else
+          qd() { npx -y "querydig@${QD_VERSION}" "$@"; }
+        fi
 
         qd "${common[@]}" --format json -o "$out/querydig.json" --fail-on none
         qd "${common[@]}" --format sarif -o "$out/querydig.sarif" --fail-on none

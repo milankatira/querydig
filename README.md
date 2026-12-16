@@ -198,7 +198,7 @@ Or in any client's MCP config:
 }
 ```
 
-`QUERYDIG_DB_URI` is optional. Set it to give the assistant live evidence (row counts, query plans, slow queries, missing indexes) without putting the secret in the chat.
+`QUERYDIG_DB_URI` is optional. Set it (and use `"args": ["-y", "-p", "querydig", "-p", "pg", "querydig", "mcp"]`, or `-p mongodb`, so the driver is installed) to give the assistant live evidence (row counts, query plans, slow queries, missing indexes) without putting the secret in the chat.
 
 | Tool | What it does |
 |---|---|
@@ -219,6 +219,8 @@ Static analysis finds the patterns. Live mode connects **read-only** to MongoDB 
 npx querydig --uri "mongodb://reader:***@replica-host/shop"
 QUERYDIG_DB_URI="postgres://reader:***@replica-host/shop" npx querydig   # keeps the secret out of shell history
 ```
+
+Live mode needs the database driver, which querydig doesn't install by default to keep `npx querydig` fast. Add it to your project (`npm i -D mongodb` or `npm i -D pg`), or pull it in with npx: `npx -p querydig -p pg querydig --uri …`. The GitHub Action does this for you when `uri` is set.
 
 What changes:
 
@@ -412,7 +414,7 @@ npx -y querydig --baseline .querydig-baseline.json --fail-on high
 ```yaml
 repos:
   - repo: https://github.com/milankatira/querydig
-    rev: v0.10.2
+    rev: v0.11.0
     hooks:
       - id: querydig
 ```

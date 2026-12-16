@@ -57,7 +57,7 @@ export class MongoAdapter implements LiveAdapter {
     try {
       mod = await import('mongodb');
     } catch {
-      throw new Error('The "mongodb" driver is not installed. Run: npm i -D mongodb');
+      throw new Error('The "mongodb" driver is not installed. Run: npm i -D mongodb (or with npx: npx -p querydig -p mongodb querydig --uri ...)');
     }
     this.client = new mod.MongoClient(this.opts.uri, {
       appName: 'querydig',

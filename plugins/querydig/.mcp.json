@@ -2,7 +2,7 @@
   "mcpServers": {
     "querydig": {
       "command": "npx",
-      "args": ["-y", "querydig@latest", "mcp"],
+      "args": ["-y", "-p", "querydig@latest", "-p", "mongodb", "-p", "pg", "querydig", "mcp"],
       "env": { "QUERYDIG_DB_URI": "${user_config.db_uri}" }
     }
   }

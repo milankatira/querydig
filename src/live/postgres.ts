@@ -45,7 +45,7 @@ export class PostgresAdapter implements LiveAdapter {
     try {
       pg = (await import('pg')).default;
     } catch {
-      throw new Error('The "pg" driver is not installed. Run: npm i -D pg');
+      throw new Error('The "pg" driver is not installed. Run: npm i -D pg (or with npx: npx -p querydig -p pg querydig --uri ...)');
     }
     this.client = new pg.Client({ connectionString: this.opts.uri, application_name: 'querydig', connectionTimeoutMillis: 8000, statement_timeout: this.opts.timeoutMs });
     await this.client.connect();
