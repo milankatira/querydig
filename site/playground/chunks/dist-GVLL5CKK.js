@@ -1,0 +1,2 @@
+/* CodeMirror 6 (MIT, https://codemirror.net), bundled by scripts/vendor-playground-editor.mjs */
+import{a,b,c,d,e,f,g,h,i,j,k,l}from"./chunk-NR64OCGZ.js";import"./chunk-XISLIQDE.js";import"./chunk-4DCT6EW4.js";import"./chunk-GDGGYWR4.js";export{k as autoCloseTags,d as completionPath,l as esLint,j as javascript,f as javascriptLanguage,h as jsxLanguage,c as localCompletionSource,e as scopeCompletionSource,a as snippets,i as tsxLanguage,g as typescriptLanguage,b as typescriptSnippets};

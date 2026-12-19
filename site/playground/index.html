@@ -18,14 +18,25 @@
 <link rel="apple-touch-icon" href="../assets/icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<!-- Fonts load without blocking first paint; system fallbacks render until they arrive. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@600;700&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@600;700&display=swap"></noscript>
+<!-- Start the analyzer, the tree-sitter runtime and the default grammar in parallel, not one after another. -->
 <link rel="modulepreload" href="querydig.js">
+<link rel="preload" href="wasm/tree-sitter.wasm" as="fetch" type="application/wasm" crossorigin>
+<link rel="preload" href="wasm/tree-sitter-typescript.wasm" as="fetch" type="application/wasm" crossorigin>
 <script>
   (function () {
     var t = null;
     try { t = localStorage.getItem('querydig-theme'); } catch (e) {}
     if (!t) t = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
     document.documentElement.classList.toggle('dark', t === 'dark');
+    // iOS zooms the page when a field under 16px gets focus. maximum-scale stops that auto-zoom
+    // while iOS still allows pinch zoom; other platforms keep the plain viewport.
+    if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+      var v = document.querySelector('meta[name=viewport]');
+      if (v) v.content += ', maximum-scale=1';
+    }
   })();
 </script>
 <style>
@@ -62,7 +73,7 @@ html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 var(--font-sans); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 a { color: inherit; text-decoration: none; }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; border-radius: 8px; }
-code, pre, kbd, textarea { font-family: var(--font-mono); }
+code, pre, kbd { font-family: var(--font-mono); }
 .wrap { width: 100%; max-width: 1240px; margin: 0 auto; padding: 0 16px; }
 @media (min-width: 640px) { .wrap { padding: 0 24px; } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -95,6 +106,7 @@ code, pre, kbd, textarea { font-family: var(--font-mono); }
 .logo-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--fg); color: var(--bg); }
 .logo-mark svg { width: 18px; height: 18px; }
 .logo small { font: 500 11px/1 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--fg-45); margin-left: 4px; }
+@media (max-width: 420px) { .logo small { display: none; } .nav-bar .btn-primary { padding: 0 14px; } }
 .nav-actions { display: flex; align-items: center; gap: 6px; }
 .hide-sm { display: none; } @media (min-width: 640px) { .hide-sm { display: inline-flex; } }
 
@@ -114,17 +126,23 @@ h1 { margin: 14px 0 0; font: 600 clamp(1.9rem, 4vw, 2.75rem)/1.08 var(--font-dis
 .tb-btn { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid rgb(255 255 255 / .14); background: rgb(255 255 255 / .05); color: rgb(255 255 255 / .8); font: 500 13px/1 var(--font-sans); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
 .tb-btn:hover { color: #fff; border-color: rgb(255 255 255 / .28); }
 .tb-btn svg { width: 14px; height: 14px; }
-.editor { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); background: var(--code-bg); color: var(--code-fg); height: 560px; }
-@media (max-width: 999px) { .editor { height: 420px; } }
-.gutter { overflow: hidden; padding: 16px 0; min-width: 48px; text-align: right; font: 12.5px/var(--lh) var(--font-mono); color: rgb(255 255 255 / .28); user-select: none; border-right: 1px solid rgb(255 255 255 / .06); }
-.gutter div { position: relative; padding: 0 12px 0 18px; height: var(--lh); }
-.gutter div.hit::before { content: ""; position: absolute; left: 7px; top: 7px; width: 7px; height: 7px; border-radius: 99px; background: var(--c); }
-.gutter div.hit { color: rgb(255 255 255 / .75); }
-.code-area { position: relative; min-width: 0; }
-.bands { position: absolute; inset: 0; overflow: hidden; pointer-events: none; padding: 16px 0; }
-.bands div { position: absolute; left: 0; right: 0; height: var(--lh); background: color-mix(in oklab, var(--c) 16%, transparent); box-shadow: inset 2px 0 0 var(--c); }
-textarea { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; border: 0; outline: none; margin: 0; padding: 16px 16px 16px 14px; background: transparent; color: var(--code-fg); font-size: 12.5px; line-height: var(--lh); white-space: pre; overflow: auto; tab-size: 2; caret-color: #fff; }
-textarea::selection { background: rgb(147 197 253 / .3); }
+.editor { position: relative; background: var(--code-bg); color: var(--code-fg); height: 560px; --sev-e: #fb7185; --sev-w: #fbbf24; --sev-i: #7dd3fc; }
+@media (max-width: 999px) { .editor { height: min(420px, 62svh); } }
+@media (max-width: 639px) {
+  .toolbar { gap: 6px; padding: 8px; }
+  .toolbar .select { flex: 1 1 0; min-width: 0; padding-left: 10px; }
+  .toolbar .grow { display: none; }
+  .tb-btn { width: 34px; padding: 0; justify-content: center; }
+  .tb-btn .lbl { display: none; }
+  .editor .cm-line { padding-right: 10px; }
+}
+.gh-sm { display: grid; } @media (min-width: 640px) { .gh-sm { display: none; } }
+.pre-cm { margin: 0; height: 100%; overflow: hidden; padding: 16px 16px 16px 62px; font: 12.5px/21px var(--font-mono); color: rgb(232 234 246 / .75); white-space: pre; }
+.editor .cm-editor { height: 100%; }
+@keyframes cmflash { from { background-color: color-mix(in oklab, var(--c) 50%, transparent); } }
+.panel { scroll-margin-top: 72px; }
+.status > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status > span:last-child { flex: none; }
 .status { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; font: 500 11.5px/1.4 var(--font-mono); color: rgb(255 255 255 / .42); background: var(--code-bg); border-top: 1px solid rgb(255 255 255 / .06); }
 
 /* Results */
@@ -139,12 +157,23 @@ html.dark .results { background: rgb(255 255 255 / .015); }
 .counts { display: flex; flex-wrap: wrap; gap: 6px; }
 .list { max-height: 560px; overflow: auto; }
 @media (max-width: 999px) { .list { max-height: none; } }
-.find { display: block; width: 100%; text-align: left; padding: 16px 18px; border: 0; border-bottom: 1px solid var(--fg-8); background: transparent; color: inherit; font: inherit; cursor: pointer; transition: background-color .2s; }
+.find { position: relative; padding: 16px 18px; border-bottom: 1px solid var(--fg-8); cursor: pointer; transition: background-color .2s; }
 .find:hover, .find.active { background: var(--fg-3); }
-.find-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.find.active { box-shadow: inset 2px 0 0 var(--c); }
+.find-top { display: flex; align-items: center; gap: 8px; }
 .find-top code { font: 500 12.5px/1 var(--font-mono); color: var(--fg-55); }
-.find-top b { font: 600 14.5px/1.35 var(--font-display); }
-.find-top .ln { margin-left: auto; font: 500 12px/1 var(--font-mono); color: var(--fg-45); }
+.find-top .ln { margin-left: auto; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--fg-10); background: transparent; color: var(--fg-55); font: 500 12px/1 var(--font-mono); cursor: pointer; white-space: nowrap; }
+.find-top .ln:hover { color: var(--fg); border-color: var(--fg-25); }
+.find .apply { margin-top: 10px; height: 32px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--pos); color: #fff; font: 600 13px/1 var(--font-sans); cursor: pointer; }
+html.dark .find .apply { color: #04241a; }
+.find .apply:hover { filter: brightness(1.08); }
+.find h3 { margin: 8px 0 0; font: 600 14.5px/1.35 var(--font-display); }
+.skel { padding: 18px; display: grid; gap: 10px; }
+.skel i { display: block; height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--fg-5), var(--fg-10), var(--fg-5)) 0 0 / 200% 100%; animation: shimmer 1.2s linear infinite; }
+.skel i:nth-child(3n+1) { width: 40%; } .skel i:nth-child(3n+2) { width: 92%; } .skel i:nth-child(3n) { width: 70%; margin-bottom: 14px; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.jump { display: none; border: 0; background: none; padding: 0; font: inherit; color: rgb(255 255 255 / .8); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 999px) { .jump.on { display: inline; } }
 .find p { margin: 6px 0 0; font-size: 14px; color: var(--fg-65); line-height: 1.55; }
 .find .fix { color: var(--pos); }
 .find code.i { font-size: .88em; padding: 1px 5px; border-radius: 6px; background: var(--fg-5); color: var(--fg-80); }
@@ -169,7 +198,7 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
 footer a { color: var(--fg-65); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 16px); opacity: 0; pointer-events: none; padding: 10px 16px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 13.5px; font-weight: 500; transition: opacity .2s, transform .2s; z-index: 50; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
 <body>
@@ -184,6 +213,7 @@ footer a { color: var(--fg-65); }
         <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
       </button>
+      <a class="icon-btn gh-sm" href="https://github.com/milankatira/querydig" target="_blank" rel="noopener" aria-label="querydig on GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
       <a class="btn btn-outline hide-sm" href="https://github.com/milankatira/querydig" target="_blank" rel="noopener">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
         Star on GitHub
@@ -216,27 +246,20 @@ footer a { color: var(--fg-65); }
         <label class="sr-only" for="example">Example</label>
         <select class="select" id="example"><option value="">Examples…</option></select>
         <span class="grow"></span>
-        <button class="tb-btn" type="button" id="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Copy link</button>
-        <button class="tb-btn" type="button" id="clear">Clear</button>
+        <button class="tb-btn" type="button" id="share" aria-label="Copy link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span class="lbl">Copy link</span></button>
+        <button class="tb-btn" type="button" id="clear" aria-label="Clear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg><span class="lbl">Clear</span></button>
       </div>
-      <div class="editor">
-        <div class="gutter" id="gutter" aria-hidden="true"></div>
-        <div class="code-area">
-          <div class="bands" id="bands" aria-hidden="true"></div>
-          <label class="sr-only" for="code">Code to analyze</label>
-          <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea>
-        </div>
-      </div>
-      <div class="status"><span id="status">Loading the analyzer…</span><span id="pos">Ln 1</span></div>
+      <div class="editor" id="editor"><pre class="pre-cm" id="precm" aria-hidden="true"></pre></div>
+      <div class="status"><span id="status">Loading the analyzer…</span><span><button class="jump" type="button" id="jump"></button> <span id="pos">Ln 1</span></span></div>
     </div>
 
-    <div class="panel results" aria-live="polite">
+    <div class="panel results" id="results">
       <div class="res-head">
         <div class="grade" id="grade">–</div>
-        <div><div class="res-title" id="resTitle">Analyzing…</div><div class="res-sub" id="resSub">&nbsp;</div></div>
+        <div aria-live="polite"><div class="res-title" id="resTitle">Loading the analyzer…</div><div class="res-sub" id="resSub">&nbsp;</div></div>
         <div class="counts" id="counts"></div>
       </div>
-      <div class="list" id="list"></div>
+      <div class="list" id="list"><div class="skel" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
       <div class="res-foot">
         <p>Scan your whole repo, with every file and language, in about a second:</p>
         <button class="cmd" type="button" data-copy="npx querydig" aria-label="Copy command: npx querydig">
@@ -455,12 +478,19 @@ export async function report(term: string, page: number) {
 import { init, analyze, RULES, VERSION } from './querydig.js';
 
 const $ = (id) => document.getElementById(id);
-const code = $('code'), lang = $('lang'), example = $('example'), gutter = $('gutter'), bands = $('bands');
+const lang = $('lang'), example = $('example');
+let ed = null; // CodeMirror editor, set once it mounts (after the first result)
+// Until then the code is shown as plain text and lives here.
+const pre = { get value() { return $('precm').textContent; }, set value(v) { $('precm').textContent = v; }, setLang() {}, setFindings() {}, focus() {}, goToLine() {}, hover() {} };
+const E = () => ed ?? pre;
+const SEV_COLOR = { critical: '#fb7185', high: '#fb923c', medium: '#fbbf24', low: '#7dd3fc', info: '#9aa0c7' };
 const RULE = new Map(RULES.map((r) => [r.id, r]));
 const SEV_VAR = { critical: 'var(--neg)', high: 'var(--high)', medium: 'var(--warn)', low: 'var(--low)', info: 'var(--fg-45)' };
 const SEV_ORDER = ['critical', 'high', 'medium', 'low'];
+const LANG_NAME = { typescript: 'TypeScript', javascript: 'JavaScript', python: 'Python', go: 'Go', java: 'Java', ruby: 'Ruby', php: 'PHP' };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code class="i">$1</code>');
+const touch = matchMedia('(hover: none)').matches;
 
 // ---------- theme ----------
 $('themeToggle').addEventListener('click', () => {
@@ -471,7 +501,7 @@ $('themeToggle').addEventListener('click', () => {
 
 // ---------- toast + copy ----------
 let tt;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1600); }
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1800); }
 async function copy(text) { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } }
 document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
   if (await copy(b.dataset.copy)) { b.classList.add('copied'); toast('Copied'); setTimeout(() => b.classList.remove('copied'), 1600); }
@@ -479,16 +509,47 @@ document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('clic
 
 // ---------- examples ----------
 const EXAMPLES = [...document.querySelectorAll('script[data-ex]')].map((s) => ({ id: s.dataset.ex, lang: s.dataset.lang, label: s.dataset.label, code: s.textContent.replace(/^\n/, '') }));
-for (const e of EXAMPLES) example.insertAdjacentHTML('beforeend', `<option value="${e.id}">${esc(e.label)}</option>`);
+// Grouped by language, in the language picker's order.
+for (const o of lang.options) {
+  const list = EXAMPLES.filter((e) => e.lang === o.value);
+  if (list.length) example.insertAdjacentHTML('beforeend', `<optgroup label="${esc(o.textContent)}">${list.map((e) => `<option value="${e.id}">${esc(e.label)}</option>`).join('')}</optgroup>`);
+}
+// True while the editor still holds an example exactly as loaded (not edited by the user).
+const isExample = () => EXAMPLES.some((e) => e.code === E().value);
 function loadExample(id) {
   const e = EXAMPLES.find((x) => x.id === id) ?? EXAMPLES[0];
-  lang.value = e.lang; code.value = e.code; example.value = e.id;
+  lang.value = e.lang; example.value = e.id;
+  E().value = e.code; E().setLang(e.lang);
   run();
 }
 example.addEventListener('change', () => { if (example.value) loadExample(example.value); });
 
+// ---------- language detection for pasted code ----------
+// Cheap, ordered heuristics: only switch when one language clearly wins.
+function detectLang(src) {
+  const s = src.slice(0, 20000);
+  if (/^\s*<\?php/.test(s) || /\$[a-z_]\w*\s*->|::(where|all|find|query)\(/i.test(s)) return 'php';
+  if ((/^\s*package\s+\w+\s*$/m.test(s) && /\bfunc\s/.test(s)) || (/^\s*func\s+(\(\w+\s+\*?\w+\)\s*)?\w+\(/m.test(s) && /:=|\brange\b|\*\w+\.DB\b/.test(s))) return 'go';
+  if (/^\s*(import\s+(java|javax|org|com)\.|@(Service|Entity|Repository|Autowired|Override)\b)|\b(public|private|protected)\s+(static\s+)?[\w<>\[\], ]+\s+\w+\s*\(/m.test(s) && /;\s*$/m.test(s)) return 'java';
+  const rb = (s.match(/^\s*end\s*$/gm) || []).length;
+  if (rb && (/\bdo\s*\|[^|]*\|/.test(s) || /^\s*def\s+\w+[^:]*$/m.test(s) || /^\s*class\s+\w+\s*<\s*\w/m.test(s))) return 'ruby';
+  if (/^\s*(def|class|for|if|with)\s+[^{;]*:\s*$/m.test(s) && !/[{};]\s*$/m.test(s) || /^\s*(def|class)\s+\w+.*:\s*$/m.test(s) || /^\s*from\s+[\w.]+\s+import\s/m.test(s) || /\.objects\.(all|filter|get)\(/.test(s)) return 'python';
+  if (/\b(interface|type)\s+\w+\s*[={<]|:\s*(string|number|boolean|any|unknown|Promise<)|\bas\s+const\b|<\w+>\(|\w+!\./.test(s)) return 'typescript';
+  if (/\b(const|let|var|function|async|await|require\(|import\s.+\sfrom\s)/.test(s)) return 'javascript';
+  return null;
+}
+function onPaste() {
+  {
+    const d = detectLang(E().value);
+    // JS and TS share rules; only move JS → TS, never TS → JS, to keep type syntax parsing.
+    if (d && d !== lang.value && !(d === 'javascript' && lang.value === 'typescript')) {
+      lang.value = d; E().setLang(d); toast(`Detected ${LANG_NAME[d]}`); run();
+    }
+  }
+}
+
 // ---------- share links: #l=<lang>&c=<deflate-raw, base64url> ----------
-const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 async function pack(text) {
   const bytes = new TextEncoder().encode(text);
@@ -503,70 +564,73 @@ async function unpack(s) {
   return new TextDecoder().decode(out);
 }
 $('share').addEventListener('click', async () => {
-  const hash = `#l=${lang.value}&c=${await pack(code.value)}`;
+  const hash = `#l=${lang.value}&c=${await pack(E().value)}`;
   history.replaceState(null, '', hash);
-  toast((await copy(location.href)) ? 'Link copied' : 'Link is in the address bar');
+  toast((await copy(location.href)) ? 'Link copied. Anyone with it sees this code and its findings.' : 'Link is in the address bar');
 });
-$('clear').addEventListener('click', () => { code.value = ''; example.value = ''; history.replaceState(null, '', location.pathname); run(); code.focus(); });
+$('clear').addEventListener('click', () => { E().value = ''; example.value = ''; history.replaceState(null, '', location.pathname + location.search); run(); E().focus(); });
 
-// ---------- editor chrome ----------
-const LH = 21;
-let marks = new Map();
-function paintGutter() {
-  const n = code.value.split('\n').length;
-  let h = '';
-  for (let i = 1; i <= n; i++) {
-    const m = marks.get(i);
-    h += m ? `<div class="hit" style="--c:${SEV_VAR[m]}">${i}</div>` : `<div>${i}</div>`;
-  }
-  gutter.innerHTML = h;
-  bands.innerHTML = [...marks].map(([ln, sev]) => `<div style="top:${16 + (ln - 1) * LH}px;--c:${SEV_VAR[sev]}"></div>`).join('');
-  sync();
-}
-function sync() { gutter.scrollTop = code.scrollTop; bands.style.transform = `translateY(${-code.scrollTop}px)`; }
-code.addEventListener('scroll', sync);
-code.addEventListener('keydown', (e) => {
-  if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '  '); }
-});
-function updatePos() { const ln = code.value.slice(0, code.selectionStart).split('\n').length; $('pos').textContent = `Ln ${ln}`; }
-code.addEventListener('keyup', updatePos); code.addEventListener('click', updatePos);
+// ---------- editor ----------
 function goToLine(ln) {
-  const lines = code.value.split('\n');
-  const start = lines.slice(0, ln - 1).reduce((a, l) => a + l.length + 1, 0);
-  code.focus();
-  code.setSelectionRange(start, start + (lines[ln - 1]?.length ?? 0));
-  code.scrollTop = Math.max(0, (ln - 4) * LH);
-  updatePos();
+  E().goToLine(ln, { focus: !touch });
+  if (touch) $('editor').closest('.panel').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+function applyFix(f) {
+  if (!f.autofix || !ed?.applyFix(f.autofix)) return;
+  toast(f.autofix.description ? `Fixed: ${f.autofix.description}` : 'Fix applied');
+  clearTimeout(timer); run();
 }
 
 // ---------- analysis ----------
-let seq = 0, timer;
-code.addEventListener('input', () => { clearTimeout(timer); example.value = ''; paintGutter(); timer = setTimeout(run, 300); });
-lang.addEventListener('change', run);
+let seq = 0, timer, loaded = new Set(), shown = [];
+function onChange() {
+  clearTimeout(timer);
+  const cur = EXAMPLES.find((e) => e.id === example.value);
+  if (cur && cur.code !== E().value) example.value = ''; // edited: it is no longer that example
+  timer = setTimeout(run, 250);
+}
+// Picking a language loads its first example, unless the editor holds the user's own code:
+// then only the parser changes, so nothing they typed or pasted is lost.
+lang.addEventListener('change', () => {
+  const first = EXAMPLES.find((e) => e.lang === lang.value);
+  if (first && isExample()) { loadExample(first.id); return; }
+  example.value = ''; E().setLang(lang.value); run();
+});
+
+function loading(msg) {
+  $('status').textContent = msg;
+  $('resTitle').textContent = msg; $('resSub').textContent = '\u00a0';
+  $('grade').className = 'grade'; $('grade').textContent = '–'; $('counts').innerHTML = '';
+  $('list').innerHTML = '<div class="skel" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>';
+}
 
 async function run() {
   const id = ++seq;
-  const src = code.value;
-  if (!src.trim()) { render({ findings: [], grade: '–', score: 0, ms: 0 }, true); return; }
+  const src = E().value, l = lang.value;
+  if (!src.trim()) { render({ findings: [], grade: '–', score: 0, ms: 0 }, true); $('status').textContent = `querydig ${VERSION}`; return; }
+  // A grammar loads the first time its language is used (0.1–2 MB): say so instead of freezing.
+  const slow = loaded.has(l) ? null : setTimeout(() => id === seq && loading(`Loading the ${LANG_NAME[l]} parser…`), 120);
   try {
-    const res = await analyze(src, lang.value);
+    const res = await analyze(src, l);
+    clearTimeout(slow); loaded.add(l);
     if (id !== seq) return;
     render(res, false);
     $('status').textContent = `querydig ${VERSION} · ${res.findings.length} finding${res.findings.length === 1 ? '' : 's'} in ${res.ms} ms`;
   } catch (e) {
+    clearTimeout(slow);
     if (id !== seq) return;
     $('status').textContent = `Could not analyze: ${e.message}`;
+    $('resTitle').textContent = 'Could not analyze this snippet';
+    $('resSub').textContent = 'Check the language picker, or reload the page.';
+    $('list').innerHTML = '';
   }
 }
 
 function render(res, empty) {
-  const f = res.findings;
-  marks = new Map();
-  for (const x of f) {
-    const prev = marks.get(x.line);
-    if (!prev || SEV_ORDER.indexOf(x.severity) < SEV_ORDER.indexOf(prev)) marks.set(x.line, x.severity);
-  }
-  paintGutter();
+  // Most severe first, so the headline N+1 is the first thing people read; ties stay in line order.
+  const f = [...res.findings].sort((a, b) => SEV_ORDER.indexOf(a.severity) - SEV_ORDER.indexOf(b.severity) || a.line - b.line);
+  shown = f;
+  E().setFindings(f, SEV_COLOR);
   const g = $('grade');
   g.className = 'grade' + (empty ? '' : ` g-${res.grade}`);
   g.textContent = empty ? '–' : res.grade;
@@ -574,6 +638,9 @@ function render(res, empty) {
   $('resSub').textContent = empty ? 'or pick an example above' : `Query health ${res.grade} (${res.score}/100) for this snippet`;
   const by = {}; for (const x of f) by[x.severity] = (by[x.severity] ?? 0) + 1;
   $('counts').innerHTML = SEV_ORDER.filter((s) => by[s]).map((s) => `<span class="tag sev-${s}"><span class="dot"></span>${by[s]} ${s}</span>`).join('');
+  const j = $('jump');
+  j.textContent = f.length ? `${f.length} finding${f.length === 1 ? '' : 's'} ↓` : '';
+  j.classList.toggle('on', f.length > 0);
   if (!f.length) {
     $('list').innerHTML = empty
       ? '<div class="empty"><b>Nothing to check yet</b>Paste ORM or SQL code on the left, or choose an example.</div>'
@@ -583,33 +650,68 @@ function render(res, empty) {
   $('list').innerHTML = f.map((x, i) => {
     const r = RULE.get(x.ruleId);
     const ex = r?.example ? `<pre class="bad">${esc(r.example.bad)}</pre><pre class="good">${esc(r.example.good)}</pre>` : '';
-    return `<button class="find" type="button" data-line="${x.line}" data-i="${i}">
-      <div class="find-top"><span class="tag sev-${x.severity}"><span class="dot"></span>${x.severity}</span><code>${x.ruleId}</code><b>${esc(x.title)}</b><span class="ln">line ${x.line}</span></div>
+    return `<article class="find" data-line="${x.line}" data-i="${i}" style="--c:${SEV_VAR[x.severity]}">
+      <div class="find-top"><span class="tag sev-${x.severity}"><span class="dot"></span>${x.severity}</span><code>${esc(x.ruleId)}</code><button class="ln" type="button" aria-label="Go to line ${x.line}">line ${x.line}</button></div>
+      <h3>${esc(x.title)}</h3>
       <p>${inline(x.message)}</p>
       ${x.fix ? `<p class="fix">fix: ${inline(x.fix)}</p>` : ''}
+      ${x.autofix ? `<button class="apply" type="button">Apply fix${x.autofix.description ? `: ${esc(x.autofix.description)}` : ''}</button>` : ''}
       ${r ? `<details class="why"><summary>Why is this slow?</summary><p>${inline(r.why)}</p>${ex}</details>` : ''}
-    </button>`;
+    </article>`;
   }).join('');
 }
 $('list').addEventListener('click', (e) => {
-  if (e.target.closest('details')) return;
-  const b = e.target.closest('.find');
-  if (!b) return;
+  if (e.target.closest('details') || getSelection().toString()) return;
+  const card = e.target.closest('.find');
+  if (!card) return;
+  if (e.target.closest('.apply')) { applyFix(shown[card.dataset.i]); return; }
   document.querySelectorAll('.find.active').forEach((x) => x.classList.remove('active'));
-  b.classList.add('active');
-  goToLine(Number(b.dataset.line));
+  card.classList.add('active');
+  goToLine(Number(card.dataset.line));
 });
+// Hovering a finding lights up its line in the editor.
+$('list').addEventListener('pointerover', (e) => {
+  const card = e.target.closest('.find');
+  ed?.hover(card ? Number(card.dataset.line) : 0);
+});
+$('list').addEventListener('pointerleave', () => ed?.hover(0));
+$('jump').addEventListener('click', () => $('results').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }));
 
 // ---------- start ----------
+// Results first: the analyzer loads and runs on the plain-text code, then the editor (highlighting,
+// squiggles, quick fixes) loads and takes over. They would otherwise compete for bandwidth.
+async function mountEditor() {
+  const { createEditor } = await import('./editor.js');
+  const editor = await createEditor($('editor'), {
+    doc: pre.value, lang: lang.value,
+    placeholder: 'Paste Prisma, Drizzle, Mongoose, Django, Rails, Laravel, Spring, GORM or SQL code here. The language is detected for you.',
+    onChange, onPaste, onApplyFix: applyFix,
+  });
+  if (editor.value !== pre.value) editor.value = pre.value; // an example was picked while it loaded
+  await editor.setLang(lang.value);
+  $('precm').remove();
+  ed = editor;
+  ed.setFindings(shown, SEV_COLOR);
+  ed.view.dom.addEventListener('keyup', () => { $('pos').textContent = `Ln ${ed.line}`; });
+  ed.view.dom.addEventListener('pointerup', () => { $('pos').textContent = `Ln ${ed.line}`; });
+}
 (async () => {
+  let src = '';
   const m = /^#l=([a-z]+)&c=([A-Za-z0-9_-]+)$/.exec(location.hash);
   if (m && [...lang.options].some((o) => o.value === m[1])) {
-    try { lang.value = m[1]; code.value = await unpack(m[2]); } catch { code.value = ''; }
+    try { lang.value = m[1]; src = await unpack(m[2]); } catch { src = ''; }
   }
-  if (!code.value) { const e = EXAMPLES[0]; lang.value = e.lang; code.value = e.code; example.value = e.id; }
-  paintGutter();
-  try { await init('./wasm'); } catch (e) { $('status').textContent = `Could not load the analyzer: ${e.message}`; return; }
-  run();
+  if (!src) { const e = EXAMPLES[0]; lang.value = e.lang; src = e.code; example.value = e.id; }
+  pre.value = src;
+  try { await init('./wasm'); } catch (e) {
+    $('status').textContent = `Could not load the analyzer: ${e.message}`;
+    $('resTitle').textContent = 'The analyzer did not load';
+    $('resSub').textContent = 'Reload the page, or run npx querydig locally.';
+    $('list').innerHTML = '';
+    return;
+  }
+  await run();
+  try { await mountEditor(); } catch (e) { $('status').textContent = `Could not load the editor: ${e.message}`; }
 })();
 </script>
 </body>
