@@ -1,3 +1,4 @@
+import { GraphBuilder, type FileGraph } from './callgraph.js';
 import { digest } from './hash.js';
 import { LANGS, type LangSpec } from './languages.js';
 import { PLUGINS, type CallInfo, type LangPlugin } from './langs/index.js';
@@ -183,6 +184,10 @@ const DEFAULT_TEST_LOOP_BREAKERS = new Set(['while_statement', 'do_statement']);
 
 // ---------------------------------------------------------------------------
 
+const IGNORE_RE = /querydig-ignore(?!-file)(?:[\s:]+((?:[A-Z]{2}\d{3}[\s,]*)+))?/;
+const BRANCHES = new Set(['if_statement', 'ternary_expression', 'binary_expression', 'switch_case', 'switch_default', 'catch_clause', 'statement_block']);
+const BATCH_RE = /batch|chunk|(^|[^a-z])pages?\b|attempt|retries/i;
+
 export interface ChainLink { name: string; args: string; node: TSNode }
 export interface QueryCall {
   node: TSNode;
@@ -200,7 +205,9 @@ export interface QueryCall {
   confidence: Confidence;
   shapeId?: string;
 }
-export interface Ctx { depth: number; over: boolean; loopLine?: number; overVar?: string; loopVars?: string[]; iterName?: string }
+export interface Ctx { depth: number; over: boolean; loopLine?: number; overVar?: string; loopVars?: string[]; iterName?: string;
+  /** loops that run once per item (not per batch or retry), and the line of the innermost one */
+  itemLoops?: number; itemLoopLine?: number }
 
 export interface AnalyzeOptions { relPath: string; lang: LangId }
 
@@ -209,7 +216,7 @@ export const same = (a: TSNode | null | undefined, b: TSNode | null | undefined)
 
 export const stripQuotes = (s: string) => s.replace(/^[rRbBuUfF]{0,2}(['"`]{1,3})([\s\S]*?)\1$/, '$2');
 
-export interface AnalyzeResult { findings: Finding[]; shapes: QueryShape[] }
+export interface AnalyzeResult { findings: Finding[]; shapes: QueryShape[]; graph?: FileGraph }
 
 export async function analyzeSourceFull(source: string, opts: AnalyzeOptions): Promise<AnalyzeResult> {
   if (/querydig-ignore-file/.test(source.slice(0, 2000))) return { findings: [], shapes: [] };
@@ -223,7 +230,7 @@ export function analyzeWithParser(parser: { parse(src: string): TSTree }, source
   try {
     const a = new Analyzer(source, opts, LANGS[opts.lang]);
     const findings = a.run(tree.rootNode);
-    return { findings, shapes: a.shapes };
+    return { findings, shapes: a.shapes, graph: a.calls?.graph };
   } finally {
     tree.delete();
   }
@@ -261,6 +268,8 @@ export class Analyzer {
   isJs: boolean;
 
   readonly plugin: LangPlugin | undefined;
+  /** call graph for QD006 (JS/TS) */
+  readonly calls: GraphBuilder | undefined;
 
   constructor(readonly src: string, readonly opts: AnalyzeOptions, readonly spec: LangSpec) {
     this.lines = src.split('\n');
@@ -273,9 +282,11 @@ export class Analyzer {
     this.hasKysely = /\bkysely\b/i.test(src);
     this.hasSupabase = /@supabase\//.test(src);
     this.isJs = spec.id === 'javascript' || spec.id === 'typescript' || spec.id === 'tsx';
+    if (this.isJs) this.calls = new GraphBuilder(opts.relPath, opts.lang, src);
   }
 
   run(root: TSNode): Finding[] {
+    this.calls?.collectModule(root);
     this.visit(root, { depth: 0, over: false });
     this.plugin?.finish?.(root, this);
     // a relation that is itself queried (`u.orders.where(...)`) is already reported by QD001-QD003
@@ -311,6 +322,14 @@ export class Analyzer {
   // ------------------------------------------------------------- traversal
 
   visit(node: TSNode, ctx: Ctx): void {
+    if (this.calls && (this.spec.functions.includes(node.type) || this.spec.lambdas.includes(node.type))) {
+      const leave = this.calls.enter(node);
+      this.visitNode(node, ctx);
+      leave();
+    } else this.visitNode(node, ctx);
+  }
+
+  private visitNode(node: TSNode, ctx: Ctx): void {
     const t = node.type;
     if (t === 'comment') return;
     if (this.spec.functions.includes(t)) ctx = { depth: 0, over: false };
@@ -321,7 +340,59 @@ export class Analyzer {
     if (this.spec.call.includes(t)) return this.visitCall(node, ctx);
     if (this.spec.strings.includes(t)) this.checkSqlString(node);
 
+    if (this.calls && BRANCHES.has(t)) return this.visitBranch(node, ctx, this.calls);
     for (const c of node.namedChildren) this.visit(c, ctx);
+  }
+
+  /** Visit the children, marking the ones that may not run. */
+  private visitBranch(node: TSNode, ctx: Ctx, calls: GraphBuilder): void {
+    const t = node.type;
+    const before = calls.conditional;
+    let always: TSNode | null = null;
+    if (t === 'if_statement' || t === 'ternary_expression') always = node.childForFieldName('condition');
+    else if (t === 'binary_expression') always = /^(&&|\|\||\?\?)$/.test(node.childForFieldName('operator')?.type ?? '') ? node.childForFieldName('left') : node;
+    for (const c of node.namedChildren) {
+      if (t !== 'statement_block') calls.conditional = before + (always === node || same(c, always) ? 0 : 1);
+      this.visit(c, ctx);
+      // `if (cached) return cached;`: what follows only runs on a cache miss
+      if (t === 'statement_block' && c.type === 'if_statement' && /cache|memo/i.test(c.childForFieldName('condition')?.text ?? '') && /\breturn\b/.test(c.childForFieldName('consequence')?.text ?? '')) calls.conditional++;
+    }
+    calls.conditional = before;
+  }
+
+  /** Record `helper()` / `ns.helper()` for the call graph, and whether it runs once per item of a loop. */
+  private recordCall(callee: TSNode, node: TSNode, ctx: Ctx, over = ctx.over): void {
+    let name: string;
+    let ns: string | undefined;
+    if (callee.type === 'identifier') name = callee.text;
+    else if (callee.type === 'member_expression') {
+      const o = callee.childForFieldName('object');
+      if (o?.type !== 'identifier' || this.calls!.graph.imports[o.text]?.name !== '*') return;
+      ns = o.text;
+      name = callee.childForFieldName('property')?.text ?? '';
+    } else return;
+    const line = node.startPosition.row + 1;
+    if (this.isSuppressed('QD006', line)) return;
+    this.calls!.addCall(name, ns, line);
+    if (!ctx.itemLoops || ctx.loopVars?.includes(ns ?? name)) return;
+    const endRow = Math.min(node.endPosition.row, node.startPosition.row + 2);
+    this.calls!.graph.loopCalls.push({
+      name, ns, line, column: node.startPosition.column + 1, conditional: false, loopLine: ctx.itemLoopLine ?? line, over, within: this.calls!.owner?.name,
+      snippet: this.lines.slice(node.startPosition.row, endRow + 1).map((l) => l.replace(/\s+$/, '')).join('\n').trim(),
+    });
+  }
+
+  /** Loops over batches, retries and short literal lists run a bounded number of times. */
+  private isItemLoop(node: TSNode, iterable: TSNode | null, vars?: TSNode | null): boolean {
+    if (iterable) {
+      if (iterable.type === 'array') return false;
+      const own = this.path(iterable) || iterable.text.slice(0, 200);
+      return !BATCH_RE.test(own) && !BATCH_RE.test(vars?.text.slice(0, 200) ?? '');
+    }
+    if (node.type !== 'for_statement') return true;
+    const header = this.src.slice(node.startIndex, node.childForFieldName('body')?.startIndex ?? node.endIndex);
+    const step = node.childForFieldName('increment')?.text ?? '';
+    return !/attempt|retr(y|ies)|tries|backoff/i.test(header) && !BATCH_RE.test(header) && /\+\+|--|[+-]=\s*1$/.test(step);
   }
 
   identsOf(node: TSNode | null | undefined): string[] {
@@ -344,10 +415,12 @@ export class Analyzer {
         : this.rootIdent(iterable)
       : undefined);
     const over = ctx.over || forceOver || (iterable ? this.isOverResults(iterable) : false);
+    const item = !!this.calls && this.isItemLoop(node, iterable, vars);
     return {
       depth: ctx.depth + 1, over, loopLine: node.startPosition.row + 1, overVar: over ? (overVar ?? ctx.overVar) : ctx.overVar,
       loopVars: [...(ctx.loopVars ?? []), ...this.identsOf(vars)],
       iterName: iterable ? (this.path(iterable) || ctx.iterName) : ctx.iterName,
+      itemLoops: (ctx.itemLoops ?? 0) + (item ? 1 : 0), itemLoopLine: item ? node.startPosition.row + 1 : ctx.itemLoopLine,
     };
   }
 
@@ -436,10 +509,17 @@ export class Analyzer {
 
     // iterating callbacks: users.map(async u => ...)
     const callee = node.childForFieldName('function');
+    if (this.calls && callee && !q) this.recordCall(callee, node, ctx);
     const memberFields = callee ? this.spec.member[callee.type] : undefined;
     if (callee && memberFields && this.spec.iterMethods.length) {
       const prop = callee.childForFieldName(memberFields[1])?.text ?? '';
       const args = this.argNodes(node);
+      // ids.map(getUser)
+      if (this.calls && args[0]?.type === 'identifier' && this.spec.iterMethods.includes(prop)) {
+        const recv = callee.childForFieldName(memberFields[0]);
+        const inner = this.inner(ctx, node, recv);
+        this.recordCall(args[0], node, inner);
+      }
       if (this.spec.iterMethods.includes(prop) && args.some((a) => this.spec.lambdas.includes(a.type))) {
         const recv = callee.childForFieldName(memberFields[0]);
         if (recv) this.visit(recv, ctx);
@@ -665,6 +745,12 @@ export class Analyzer {
     this.trackAssignment(q);
     this.recordShape(q, ctx);
     const target = q.collection ? `${q.collection}.${q.method}` : `${q.receiver}.${q.method}`;
+    if (this.calls && !this.isSuppressed('QD006', q.node.startPosition.row + 1)) {
+      this.calls.addQuery({
+        target, line: q.node.startPosition.row + 1, db: q.db, batch: q.kind === 'batchWrite', confidence: q.confidence, shapeId: q.shapeId,
+        write: q.kind === 'write' || q.kind === 'batchWrite' || (q.kind === 'raw' && /^\s*(insert|update|delete|replace)\b/i.test(q.args[0] ? stripQuotes(q.args[0].text) : '')),
+      });
+    }
     const loopInfo = ctx.loopLine ? ` (loop at line ${ctx.loopLine})` : '';
 
     // ---- loops ------------------------------------------------------
@@ -1342,13 +1428,15 @@ export class Analyzer {
   }
 
   applySuppressions(): Finding[] {
-    const re = /querydig-ignore(?!-file)(?:[\s:]+((?:[A-Z]{2}\d{3}[\s,]*)+))?/;
-    return this.findings.filter((f) => {
-      for (const ln of [f.line, f.line - 1]) {
-        const m = re.exec(this.lines[ln - 1] ?? '');
-        if (m && (!m[1] || m[1].split(/[\s,]+/).includes(f.ruleId))) return false;
-      }
-      return true;
-    });
+    return this.findings.filter((f) => !this.isSuppressed(f.ruleId, f.line));
+  }
+
+  /** A `querydig-ignore` comment on the line or the line above. */
+  isSuppressed(ruleId: string, line: number): boolean {
+    for (const ln of [line, line - 1]) {
+      const m = IGNORE_RE.exec(this.lines[ln - 1] ?? '');
+      if (m && (!m[1] || m[1].split(/[\s,]+/).includes(ruleId))) return true;
+    }
+    return false;
   }
 }
