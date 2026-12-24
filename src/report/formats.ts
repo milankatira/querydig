@@ -37,6 +37,11 @@ export function renderSarif(s: ScanSummary): string {
         level: SARIF_LEVEL[f.severity],
         message: { text: `${f.message} Fix: ${f.fix}` },
         locations: [{ physicalLocation: { artifactLocation: { uri: f.file }, region: { startLine: f.line, startColumn: f.column } } }],
+        ...(f.trace ? {
+          codeFlows: [{ threadFlows: [{ locations: f.trace.map((t) => ({
+            location: { physicalLocation: { artifactLocation: { uri: t.file }, region: { startLine: t.line } }, message: { text: t.label } },
+          })) }] }],
+        } : {}),
         partialFingerprints: { querydig: f.fingerprint },
         properties: { severity: f.severity, db: f.db, confidence: f.confidence, ...(f.evidence ? { evidence: f.evidence } : {}) },
       })),
@@ -71,8 +76,10 @@ export function renderMarkdown(s: ScanSummary, limit = 50): string {
   for (const f of s.findings.slice(0, limit)) {
     const loc = f.line > 0 ? `${f.file}:${f.line}` : f.file;
     const ev = f.evidence ? `<br>🔎 ${f.evidence.note}${f.evidence.severityChange ? ` (${f.evidence.severityChange.from} → ${f.evidence.severityChange.to})` : ''}` : '';
-    o.push(`| ${EMOJI[f.severity]} | \`${f.ruleId}\` ${RULE_MAP.get(f.ruleId)?.name ?? ''} | \`${loc}\` | ${(f.message + ev).replace(/\|/g, '\\|')} |`);
+    const path = f.trace ? `<br>${f.trace.map((t) => `\`${t.file}:${t.line}\``).join(' → ')}` : '';
+    o.push(`| ${EMOJI[f.severity]} | \`${f.ruleId}\` ${RULE_MAP.get(f.ruleId)?.name ?? ''} | \`${loc}\` | ${(f.message + path + ev).replace(/\|/g, '\\|')} |`);
   }
+  if (s.findings.some((f) => f.advisory)) o.push('\n_QD006 findings are advisory: they do not affect the grade or `fail-on` unless you set a severity for QD006 in `querydig.config.json`._');
   if (s.findings.length > limit) o.push(`\n…and ${s.findings.length - limit} more.`);
   o.push('');
   o.push('<details><summary>How to fix</summary>\n');

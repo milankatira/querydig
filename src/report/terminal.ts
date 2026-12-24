@@ -44,6 +44,8 @@ export function renderTerminal(s: ScanSummary, opts: { limit?: number; verbose?:
   out.push(`  ${sev('critical')}   ${sev('high')}   ${sev('medium')}   ${sev('low')}`);
   const g = (GRADE_COLOR[s.grade] ?? pc.white)(pc.bold(`${s.grade} (${s.score}/100)`));
   out.push(`  Query health: ${g}`);
+  const advisory = s.findings.filter((f) => f.advisory).length;
+  if (advisory) out.push(pc.dim(`  ${advisory} QD006 finding(s) are advisory: not in the grade or --fail-on. To count them, set "rules": { "QD006": "high" } in querydig.config.json`));
   const top = Object.entries(s.byRule).sort((a, b) => b[1] - a[1]).slice(0, 5);
   out.push(`  Top rules: ${top.map(([r, n]) => `${r}×${n}`).join(', ')}`);
   if (s.suppressedByBaseline) out.push(pc.dim(`  ${s.suppressedByBaseline} known issue(s) hidden by baseline`));
@@ -63,6 +65,7 @@ function renderFinding(f: Finding, verbose?: boolean): string {
   lines.push(`  ${pc.underline(f.line > 0 ? `${f.file}:${f.line}:${f.column}` : f.file)}`);
   for (const l of f.snippet.split('\n').slice(0, 3)) lines.push(pc.dim('  │ ') + l);
   lines.push(`  ${f.message}`);
+  for (const [i, t] of (f.trace ?? []).entries()) lines.push(`  ${pc.dim(i ? `${'  '.repeat(i - 1)}└─ ` : '')}${t.label} ${pc.dim(`${t.file}:${t.line}`)}`);
   if (f.evidence) {
     const sc = f.evidence.severityChange ? ` ${pc.bold(`(${f.evidence.severityChange.from} → ${f.evidence.severityChange.to})`)}` : '';
     lines.push(`  ${pc.magenta('live:')} ${f.evidence.note}${sc}`);
