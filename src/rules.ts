@@ -63,6 +63,16 @@ export const RULES: RuleMeta[] = [
     },
   }),
 
+  r({
+    id: 'QD006', name: 'n-plus-one-through-call', title: 'Query in a loop, through a function call', severity: 'medium', db: 'any',
+    why: 'The loop looks harmless because the query is in another function, often in another file. Every iteration still sends its own round-trip, so N items cost N queries (more if the function runs several).',
+    fix: 'Load the data once before the loop and pass it in, or add a version of the function that takes all the ids and runs one IN (...) / $in query. For writes, collect the rows and use one bulk operation.',
+    example: {
+      bad: "// users.ts\nexport const getUser = (id) => prisma.user.findUnique({ where: { id } });\n\n// orders.ts\nfor (const o of orders) {\n  o.user = await getUser(o.userId);   // 1 query per order\n}",
+      good: "// users.ts\nexport const getUsers = (ids) => prisma.user.findMany({ where: { id: { in: ids } } });\n\n// orders.ts\nconst users = await getUsers(orders.map((o) => o.userId));\nconst byId = new Map(users.map((u) => [u.id, u]));\nfor (const o of orders) o.user = byId.get(o.userId);",
+    },
+  }),
+
   // ---------- MongoDB ----------
   r({
     id: 'MQ001', name: 'unbounded-find', title: 'Unbounded find with empty filter', severity: 'high', db: 'mongodb',

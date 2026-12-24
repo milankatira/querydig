@@ -1,3 +1,5 @@
+import type { FileGraph } from './callgraph.js';
+
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
 export const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 export const SEVERITY_RANK: Record<Severity, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
@@ -26,9 +28,15 @@ export interface Finding {
   evidence?: Evidence;
   /** a safe, mechanical code edit that --fix can apply (UTF-16 offset into the file) */
   autofix?: Autofix;
+  /** the call path from the loop to the query, for findings that span functions (QD006) */
+  trace?: TraceStep[];
+  /** shown, but not counted in the grade or --fail-on */
+  advisory?: boolean;
   /** index that would fix this finding (from live mode) */
   suggestedIndex?: SuggestedIndex;
 }
+
+export interface TraceStep { file: string; line: number; label: string }
 
 /**
  * A safe, mechanical edit: replace `deleteLength` characters (default 0, i.e. a pure insert)
@@ -79,6 +87,8 @@ export interface FileResult {
   file: string;
   findings: Finding[];
   shapes?: QueryShape[];
+  /** call graph of the file (JS/TS), joined across files by scan() */
+  graph?: FileGraph;
   error?: string;
 }
 
