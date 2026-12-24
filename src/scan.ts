@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,11 +51,11 @@ export async function listFiles(opts: ScanOptions): Promise<string[]> {
 function gitChanged(root: string, ref: string): string[] {
   const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' }).trim();
   const out = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', `${ref}...HEAD`], { cwd: root, encoding: 'utf8' });
-  const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' });
+  const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard', '--full-name'], { cwd: root, encoding: 'utf8' });
   const staged = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', 'HEAD'], { cwd: root, encoding: 'utf8' });
   return [...out.split('\n'), ...untracked.split('\n'), ...staged.split('\n')]
     .filter(Boolean)
-    .map((f) => relative(root, join(top, f)).split(sep).join('/'));
+    .map((f) => relative(realpathSync.native(root), join(top, f)).split(sep).join('/')); // git prints the real path of a symlinked root
 }
 
 async function runPool(root: string, files: string[], threads: number, onProgress?: (d: number, t: number) => void): Promise<FileResult[]> {
