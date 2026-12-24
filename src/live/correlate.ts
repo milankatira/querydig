@@ -56,6 +56,12 @@ export function correlate(findings: Finding[], shapes: QueryShape[], data: LiveD
         if (plan?.indexUsed) return { ...f, evidence: { ...base, note: `${base.note}. The inner query uses an index, so each round-trip is cheap, but N round-trips remain.` } };
         return { ...f, evidence: base };
       }
+      case 'QD006':
+        // not marked as handled: the helper's own full scan is still reported as LV001
+        if (plan?.fullScan && rows != null && rows >= THRESHOLDS.big) {
+          return change(f, 'high', { ...base, note: `Each iteration does a full scan of ${table} (${fmt(rows)} ${u}): N × ${fmt(rows)} ${u} read.` });
+        }
+        return { ...f, evidence: base };
       case 'MQ001': case 'SQ001': {
         if (rows == null) return f;
         handled.add(shape.id);

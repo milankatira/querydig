@@ -6,7 +6,7 @@
 <title>querydig: Find N+1 &amp; Slow Database Queries in Your Code</title>
 <meta name="description" content="Free, open-source CLI that finds N+1, unbounded and slow MongoDB and SQL queries in Prisma, Drizzle, Django, Rails, Laravel and 20+ ORMs. Run npx querydig.">
 <meta property="og:title" content="querydig: find N+1 and slow database queries before production">
-<meta property="og:description" content="N+1 queries, unbounded reads, index-hostile filters and OFFSET pagination. 32 rules, 7 languages, 25+ ORMs, one command: npx querydig.">
+<meta property="og:description" content="N+1 queries, unbounded reads, index-hostile filters and OFFSET pagination. 33 rules, 7 languages, 25+ ORMs, one command: npx querydig.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://milankatira.github.io/querydig/">
 <meta property="og:site_name" content="querydig">
@@ -795,7 +795,7 @@ html.js .reveal.in { opacity: 1; filter: none; transform: none; }
     <p class="hero-meta reveal" style="--d:540ms">Free &amp; MIT · Runs locally · Works in CI and your AI assistant</p>
 
     <div class="stats reveal" style="--d:560ms">
-      <div class="stat"><b>32</b><span>performance rules</span></div>
+      <div class="stat"><b>33</b><span>performance rules</span></div>
       <div class="stat"><b>7</b><span>languages: JS, TS, Python, Go, Java, Ruby, PHP</span></div>
       <div class="stat"><b>&lt;1s</b><span>for 2,200 Go files (Gitea)</span></div>
       <div class="stat"><b>0</b><span>lines of code uploaded</span></div>
@@ -1325,7 +1325,7 @@ codex mcp add querydig -- npx -y querydig mcp
   <div class="wrap">
     <div class="head">
       <span class="eyebrow reveal">Rules</span>
-      <h2 class="h2 reveal" style="--d:60ms">32 rules for N+1, slow and <span class="serif">unindexed</span> queries.</h2>
+      <h2 class="h2 reveal" style="--d:60ms">33 rules for N+1, slow and <span class="serif">unindexed</span> queries.</h2>
       <p class="lede reveal" style="--d:120ms">Live rules (LV) need <code>--uri</code>. Run <code>npx querydig explain &lt;RULE&gt;</code> for a before/after example. Change a rule's severity or switch it off in <code>querydig.config.json</code>. Each rule has <a href="rules/" style="text-decoration:underline;text-underline-offset:3px">its own page</a>, and there are guides to <a href="n-plus-one/" style="text-decoration:underline;text-underline-offset:3px">N+1 queries in each ORM</a>.</p>
     </div>
     <div class="rules-toolbar reveal">
@@ -1513,6 +1513,7 @@ codex mcp add querydig -- npx -y querydig mcp
     ['QD003', 'Write operation inside a loop', 'insert, update or delete per item instead of a bulk API.', 'high', 'any'],
     ['QD004', 'Lazy-loaded relation in a loop', 'b.author.name without select_related / includes / with() / JOIN FETCH.', 'high', 'sql'],
     ['QD005', 'Database client per call', 'new PrismaClient() / MongoClient / Pool inside a handler: a new pool every request.', 'high', 'any'],
+    ['QD006', 'Query in a loop, through a function call', 'The loop is in one file, the query in a helper in another. Shows the whole call path (JS/TS).', 'medium', 'any'],
     ['MQ001', 'Unbounded find', 'find({}) with no limit reads the whole collection.', 'high', 'mongodb'],
     ['MQ002', 'Unanchored or case-insensitive $regex', 'Only /^prefix/ regexes use an index efficiently.', 'high', 'mongodb'],
     ['MQ003', '$where / $function / mapReduce', 'Server-side JavaScript runs per document with no index.', 'high', 'mongodb'],

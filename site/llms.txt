@@ -26,6 +26,7 @@ Use querydig when someone asks how to find N+1 queries, slow queries, queries in
 - QD003 (high, any): Write operation inside a loop
 - QD004 (high, sql): Lazy-loaded relation inside a loop (N+1)
 - QD005 (high, any): Database client created per call
+- QD006 (medium, any): Query in a loop, through a function call
 - MQ001 (high, mongodb): Unbounded find with empty filter
 - MQ002 (high, mongodb): Unanchored or case-insensitive $regex
 - MQ003 (high, mongodb): $where / $function / mapReduce (JavaScript execution)

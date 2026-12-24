@@ -161,6 +161,10 @@ runs:
               const a = l.physicalLocation?.artifactLocation;
               if (a?.uri) a.uri = join(root, a.uri);
             }
+            for (const run of sarif.runs) for (const r of run.results ?? []) for (const c of r.codeFlows ?? []) for (const t of c.threadFlows) for (const l of t.locations) {
+              const a = l.location.physicalLocation.artifactLocation;
+              a.uri = join(root, a.uri);
+            }
             writeFileSync(process.env.QD_SARIF, JSON.stringify(sarif));
           }
           set("total", s.findings.length);
@@ -174,7 +178,7 @@ runs:
           const failOn = process.env.QD_FAIL_ON;
           if (failOn && failOn !== "none") {
             if (!(failOn in rank)) { console.error(`querydig: unknown fail-on "${failOn}"`); process.exit(2); }
-            const failing = s.findings.filter((f) => rank[f.severity] >= rank[failOn]);
+            const failing = s.findings.filter((f) => !f.advisory && rank[f.severity] >= rank[failOn]);
             for (const f of failing.slice(0, 50)) {
               const file = join(process.env.QD_PATH || ".", f.file);
               const data = (v) => String(v).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");

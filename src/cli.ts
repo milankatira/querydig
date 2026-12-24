@@ -173,7 +173,7 @@ program
 
     const failOn: Severity | 'none' | undefined = o.failOn ?? cfg.failOn;
     if (failOn && failOn !== 'none') {
-      const failing = summary.findings.filter((f) => SEVERITY_RANK[f.severity] >= SEVERITY_RANK[failOn]);
+      const failing = summary.findings.filter((f) => !f.advisory && SEVERITY_RANK[f.severity] >= SEVERITY_RANK[failOn]);
       if (failing.length) {
         console.error(pc.red(`querydig: ${failing.length} finding(s) at or above "${failOn}" — failing.`));
         process.exitCode = 1;

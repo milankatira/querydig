@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,9 +7,11 @@ import { Worker } from 'node:worker_threads';
 import fg from 'fast-glob';
 import ignore from 'ignore';
 import { DEFAULT_IGNORE, TEST_IGNORE, type QuerydigConfig } from './config.js';
-import { analyzeFile } from './fileAnalyzer.js';
+import { linkCallGraph } from './callgraph.js';
+import { GRAPH_LANGS, analyzeFile } from './fileAnalyzer.js';
 import { gradeFor } from './grade.js';
-import { SUPPORTED_EXTENSIONS } from './languages.js';
+import { SUPPORTED_EXTENSIONS, langForFile } from './languages.js';
+import { createResolver } from './resolve.js';
 import { SEVERITIES, SEVERITY_RANK, type FileResult, type Finding, type ScanSummary, type Severity } from './types.js';
 import { VERSION } from './version.js';
 import type { LiveOptions } from './live/types.js';
@@ -51,14 +53,63 @@ export async function listFiles(opts: ScanOptions): Promise<string[]> {
 function gitChanged(root: string, ref: string): string[] {
   const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' }).trim();
   const out = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', `${ref}...HEAD`], { cwd: root, encoding: 'utf8' });
-  const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' });
+  const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard', '--full-name'], { cwd: root, encoding: 'utf8' });
   const staged = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', 'HEAD'], { cwd: root, encoding: 'utf8' });
   return [...out.split('\n'), ...untracked.split('\n'), ...staged.split('\n')]
     .filter(Boolean)
-    .map((f) => relative(root, join(top, f)).split(sep).join('/'));
+    .map((f) => relative(realpathSync.native(root), join(top, f)).split(sep).join('/')); // git prints the real path of a symlinked root
 }
 
-async function runPool(root: string, files: string[], threads: number, onProgress?: (d: number, t: number) => void): Promise<FileResult[]> {
+/**
+ * Lines changed since `ref` per file ('all' for untracked files), including uncommitted edits.
+ * Line numbers match the working tree, which is what gets scanned.
+ */
+function changedLines(root: string, ref: string): Map<string, 'all' | [number, number][]> {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const top = git('rev-parse', '--show-toplevel').trim();
+  const real = realpathSync.native(root);
+  const rel = (f: string) => relative(real, join(top, f)).split(sep).join('/');
+  const out = new Map<string, 'all' | [number, number][]>();
+  let current: [number, number][] = [];
+  const base = git('merge-base', ref, 'HEAD').trim();
+  for (const l of git('-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '-U0', '--src-prefix=a/', '--dst-prefix=b/', '--diff-filter=ACMR', base).split('\n')) {
+    if (l.startsWith('+++ b/')) out.set(rel(l.slice(6).replace(/\t$/, '')), (current = []));
+    const h = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(l);
+    if (h && h[2] !== '0') current.push([Number(h[1]), Number(h[1]) + Number(h[2] ?? 1) - 1]);
+  }
+  for (const f of git('ls-files', '--others', '--exclude-standard', '--full-name').split('\n')) if (f) out.set(rel(f), 'all');
+  return out;
+}
+
+/**
+ * QD006: queries reached from a loop through function calls. With --diff, a path is reported when its
+ * loop is in a scanned file, or when the change touched a later step (a query added to a helper that
+ * an unchanged file already calls in a loop).
+ */
+function callPathFindings(root: string, opts: ScanOptions, allFiles: string[], targets: Set<string>, results: FileResult[]): Finding[] {
+  const graphs = results.flatMap((r) => (r?.graph ? [r.graph] : []));
+  const found = linkCallGraph(graphs, createResolver(root, allFiles));
+  let changed: ReturnType<typeof changedLines> | undefined;
+  return found.filter((f) => {
+    if (targets.has(f.file)) return true;
+    if (!opts.diff || opts.files?.length) return false;
+    changed ??= changedLines(root, opts.diff);
+    return f.trace!.some((s) => {
+      const c = changed!.get(s.file);
+      return c === 'all' || !!c?.some(([a, b]) => s.line >= a && s.line <= b);
+    });
+  });
+}
+
+/** Indexing the whole project is only worth it when a QD006 finding could be shown. */
+function wantsCallGraph(opts: ScanOptions): boolean {
+  const rule = opts.rules?.QD006;
+  if (rule === 'off') return false;
+  const highest = rule ?? (opts.live ? 'high' : 'medium');
+  return SEVERITY_RANK[highest] >= SEVERITY_RANK[opts.minSeverity ?? 'info'];
+}
+
+async function runPool(root: string, files: string[], threads: number, callGraph: boolean, onProgress?: (d: number, t: number) => void): Promise<FileResult[]> {
   const workerUrl = new URL('./worker.js', import.meta.url);
   const canUseWorkers = workerUrl.protocol === 'file:' && existsSync(fileURLToPath(workerUrl));
   const results: FileResult[] = new Array(files.length);
@@ -69,7 +120,7 @@ async function runPool(root: string, files: string[], threads: number, onProgres
     const lanes = Array.from({ length: Math.min(8, files.length) }, async () => {
       while (next < files.length) {
         const i = next++;
-        results[i] = await analyzeFile(root, files[i]);
+        results[i] = await analyzeFile(root, files[i], callGraph);
         onProgress?.(++done, files.length);
       }
     });
@@ -89,7 +140,7 @@ async function runPool(root: string, files: string[], threads: number, onProgres
           return;
         }
         const id = next++;
-        w.postMessage({ id, root, file: files[id] });
+        w.postMessage({ id, root, file: files[id], callGraph });
       };
       w.on('message', (m: { id: number; result: FileResult }) => {
         results[m.id] = m.result;
@@ -110,16 +161,36 @@ export async function scan(opts: ScanOptions): Promise<ScanSummary> {
   const root = resolve(opts.root);
   const files = await listFiles({ ...opts, root });
   const threads = opts.threads ?? Math.max(1, availableParallelism() - 1);
-  const results = await runPool(root, files, threads, opts.onProgress);
+  const callGraph = wantsCallGraph(opts);
+  // calls cross files, so --diff and --files still need the rest of the project indexed
+  const partial = !!(opts.diff || opts.files?.length);
+  const allFiles = callGraph && partial ? await listFiles({ ...opts, root, diff: undefined, files: undefined }) : files;
+  const targets = new Set(files);
+  const indexed = partial ? [...files, ...allFiles.filter((f) => !targets.has(f) && GRAPH_LANGS.has(langForFile(f)!))] : files;
+  const results = await runPool(root, indexed, threads, callGraph, opts.onProgress);
 
   let findings: Finding[] = [];
   const shapes: QueryShape[] = [];
   const errors: { file: string; error: string }[] = [];
   for (const r of results) {
-    if (!r) continue;
+    if (!r || !targets.has(r.file)) continue;
     if (r.error) errors.push({ file: r.file, error: r.error });
     findings.push(...r.findings);
     if (r.shapes) shapes.push(...r.shapes);
+  }
+
+  /** queries outside the scanned files that a QD006 path ends in: explained, but not reported on their own */
+  const extraShapes = new Set<string>();
+  if (callGraph) {
+    const paths = callPathFindings(root, opts, allFiles, targets, results);
+    findings.push(...paths);
+    const have = new Set(shapes.map((s) => s.id));
+    const need = new Set(paths.map((f) => f.shapeId));
+    for (const r of results) for (const s of r?.shapes ?? []) {
+      if (!need.has(s.id) || have.has(s.id)) continue;
+      shapes.push(s);
+      extraShapes.add(s.id);
+    }
   }
 
   let live: LiveSummary | undefined;
@@ -127,7 +198,7 @@ export async function scan(opts: ScanOptions): Promise<ScanSummary> {
     opts.onLiveStart?.();
     const { runLive } = await import('./live/index.js');
     const res = await runLive(findings, shapes, opts.live);
-    findings = res.findings;
+    findings = res.findings.filter((f) => !(f.ruleId.startsWith('LV') && f.shapeId && extraShapes.has(f.shapeId)));
     live = res.summary;
   }
 
@@ -136,7 +207,8 @@ export async function scan(opts: ScanOptions): Promise<ScanSummary> {
     findings = findings.flatMap((f) => {
       const o = opts.rules![f.ruleId];
       if (o === 'off') return [];
-      return o ? [{ ...f, severity: o }] : [f];
+      // choosing a severity for an advisory rule opts in to counting it
+      return o ? [{ ...f, severity: o, advisory: undefined }] : [f];
     });
   }
   if (opts.minSeverity) findings = findings.filter((f) => SEVERITY_RANK[f.severity] >= SEVERITY_RANK[opts.minSeverity!]);
@@ -166,7 +238,7 @@ export async function scan(opts: ScanOptions): Promise<ScanSummary> {
     bySeverity[f.severity]++;
     byRule[f.ruleId] = (byRule[f.ruleId] ?? 0) + 1;
   }
-  const { grade, score } = gradeFor(findings, files.length);
+  const { grade, score } = gradeFor(findings.filter((f) => !f.advisory), files.length);
   return {
     root, filesScanned: files.length, durationMs: Date.now() - started, findings, bySeverity, byRule, grade, score,
     suppressedByBaseline, errors, version: VERSION, ...(live ? { live } : {}),

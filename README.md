@@ -97,6 +97,7 @@ Every rule has a page with the why, the fix and a before/after example: **[rule 
 | QD003 | high | any | insert/update/delete inside a loop. Use bulk APIs |
 | QD004 | high | SQL | Lazy-loaded relation in a loop (`b.author.name` without `select_related` / `includes` / `with()` / `JOIN FETCH`): Django, SQLAlchemy, Rails, Laravel, JPA |
 | QD005 | high | any | `new PrismaClient()` / `MongoClient` / `Pool` / `Sequelize` / `DataSource` created inside a handler: a new connection pool per call |
+| QD006 | medium (advisory) | any | Query in a loop [through a function call](#n1-queries-behind-function-calls), in the same file or another one (JS/TS) |
 | MQ001 | high | MongoDB | `find({})` with no limit (full collection scan) |
 | MQ002 | high | MongoDB | Unanchored or case-insensitive `$regex` |
 | MQ003 | high | MongoDB | `$where`, `$function`, `mapReduce` |
@@ -121,6 +122,24 @@ Every rule has a page with the why, the fix and a before/after example: **[rule 
 | SQ011 | medium | SQL | `include` (Prisma) / `with` (Drizzle) nested 3+ levels deep on a list query |
 
 Built-in noise control: `while`/`for {}` polling loops, batching loops (`skip`/`offset` in the loop), loops over collections or model classes, and array helpers like `arr.find(x => …)` or Python `str.find()` are not flagged.
+
+### N+1 queries behind function calls
+
+Most N+1 queries don't look like one: the loop is in a route, and the query is in a helper two files away. For JavaScript and TypeScript, querydig follows the calls and shows the whole path (QD006):
+
+```text
+ MEDIUM  QD006 Query in a loop, through a function call [sql]
+  app/api/invites/route.ts:144:7
+  `inviteUser()` is called inside a loop (loop at line 143) and runs `projectInvite.create()` each time (lib/users.ts:30).
+  loop calls inviteUser() app/api/invites/route.ts:144
+  └─ inviteUser() runs projectInvite.create() lib/users.ts:30
+```
+
+- Follows up to four functions, through ES and CommonJS imports, re-exports, `tsconfig` path aliases and monorepo packages.
+- Skips loops over batches, retries and functions wrapped in `cache()`. Paths that are conditional or go through three or more functions are reported as low.
+- With `--diff`, it also reports a loop in an **unchanged** file when your change adds a query to a function that loop calls.
+- **Advisory for now**: QD006 doesn't affect the grade or `--fail-on`. To count it, set a severity: `"rules": { "QD006": "high" }`. To hide it, use `"off"`.
+- Not covered yet: calls through class instances (`this.userService.find()`), other languages, and the VS Code and ESLint plugins, which check one file at a time.
 
 ## VS Code extension
 
@@ -477,6 +496,7 @@ console.log(summary.bySeverity, summary.grade);
 - Repo-wide index recommendations and PR comments.
 - Kotlin and C#.
 - Test-runner mode (Vitest/Jest) to confirm static findings at runtime.
+- QD006 (N+1 through function calls) for class methods and services, other languages and the VS Code extension.
 - Incremental cache.
 
 ## License
