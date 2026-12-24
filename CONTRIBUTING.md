@@ -28,6 +28,7 @@ Requires Node.js 22.12+.
 | `src/rules.ts` | Rule metadata: id, title, severity, why, fix, before/after example. Also feeds the website's rule pages. |
 | `src/analyzer.ts` | The detector: known query methods per library (the `op(...)` table near the top) and the loop / N+1 logic. |
 | `src/lazy.ts` | Lazy-loaded relations in loops (QD004) and client-per-call (QD005). |
+| `src/callgraph.ts`, `src/resolve.ts` | N+1 through function calls (QD006): per-file call graph, linking across files, and import resolution. |
 | `src/languages.ts`, `src/langs/` | Per-language tree-sitter node types (loops, calls, lambdas). |
 | `tests/*.test.ts` | One `it(...)` per behaviour, using `analyzeSource(code, { relPath, lang })`. |
 | `scripts/orm-guides.mjs` | The "N+1 queries in <ORM>" web pages. |
