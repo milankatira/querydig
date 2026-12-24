@@ -82,6 +82,15 @@ describe('plan parsing', () => {
 });
 
 describe('correlate', () => {
+  it('raises a query reached through a function call when each iteration is a full scan', () => {
+    const f = finding({ ruleId: 'QD006', severity: 'medium', advisory: true });
+    const d = data({ plans: new Map([['s1', plan({ fullScan: true, text: 'COLLSCAN' })]]) });
+    const out = correlate([f], [shape({ filterKeys: ['userId'] })], d);
+    expect(out[0]).toMatchObject({ ruleId: 'QD006', severity: 'high', advisory: true });
+    expect(out[0].evidence?.note).toContain('N ×');
+    expect(out.some((x) => x.ruleId === 'LV001')).toBe(true); // the scan itself still counts
+  });
+
   it('promotes an N+1 whose inner query is a full scan of a big table', () => {
     const out = correlate([finding({})], [shape({ inLoop: true, filterKeys: ['userId'] })], data({ plans: new Map([['s1', plan({ fullScan: true, text: 'COLLSCAN' })]]) }));
     expect(out[0].severity).toBe('critical');
