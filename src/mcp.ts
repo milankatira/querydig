@@ -80,6 +80,7 @@ function compact(f: Finding) {
     fix: f.fix,
     confidence: f.confidence,
     db: f.db,
+    ...(f.trace ? { callPath: f.trace.map((s) => `${s.file}:${s.line} ${s.label}`) } : {}),
     ...(f.autofix ? { autoFixable: f.autofix.description } : {}),
     ...(f.evidence ? { evidence: f.evidence } : {}),
     ...(f.suggestedIndex ? { suggestedIndex: f.suggestedIndex.statement } : {}),
