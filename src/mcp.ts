@@ -255,7 +255,7 @@ export function createServer(): McpServer {
         files: z.array(z.string()).optional().describe('Only fix these files.'),
         dryRun: z.boolean().optional().describe('Show changes without writing (default true).'),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async ({ path, files, dryRun }) => {
       try {
