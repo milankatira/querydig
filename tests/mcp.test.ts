@@ -24,6 +24,13 @@ describe('mcp server', () => {
     expect((await c.listPrompts()).prompts.map((p) => p.name)).toContain('optimize_queries');
   });
 
+  it('marks apply_safe_fixes as destructive so clients ask before it writes files', async () => {
+    const c = await connect();
+    const tools = (await c.listTools()).tools;
+    expect(tools.find((t) => t.name === 'apply_safe_fixes')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name)).toEqual(['apply_safe_fixes']);
+  });
+
   it('scans, gives context, and verifies a rewrite', async () => {
     const root = mkdtempSync(join(tmpdir(), 'querydig-mcp-'));
     writeFileSync(join(root, 'a.ts'), N1);
