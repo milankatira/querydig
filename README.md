@@ -6,7 +6,6 @@
 [![license](https://img.shields.io/npm/l/querydig)](LICENSE)
 [![GitHub Action](https://img.shields.io/badge/GitHub_Action-querydig-2088FF?logo=githubactions&logoColor=white)](#github-action)
 [![MCP](https://img.shields.io/badge/MCP-server-8A2BE2)](#ai-assistants-mcp-server)
-[![VS Code extension](https://img.shields.io/visual-studio-marketplace/v/milanKatira.querydig?label=VS%20Code&logo=visualstudiocode&logoColor=white&color=0098FF)](https://marketplace.visualstudio.com/items?itemName=milanKatira.querydig)
 
 **Find slow, N+1 and unoptimized database queries before they reach production.**
 
