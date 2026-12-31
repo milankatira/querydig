@@ -2,6 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/querydig)](https://www.npmjs.com/package/querydig)
 [![npm downloads](https://img.shields.io/npm/dm/querydig)](https://www.npmjs.com/package/querydig)
+[![total downloads](https://img.shields.io/npm/dt/querydig?label=total%20downloads)](https://www.npmjs.com/package/querydig)
 [![license](https://img.shields.io/npm/l/querydig)](LICENSE)
 [![GitHub Action](https://img.shields.io/badge/GitHub_Action-querydig-2088FF?logo=githubactions&logoColor=white)](#github-action)
 [![MCP](https://img.shields.io/badge/MCP-server-8A2BE2)](#ai-assistants-mcp-server)
