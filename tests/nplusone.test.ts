@@ -161,6 +161,22 @@ describe('false alarms', () => {
     expect(await ts('for (const t of item.tags) { await prisma.tag.findUnique({ where: { id: t } }); break; }')).toEqual(['QD001']);
   });
 
+  it('still reports a query before a break that only leaves a while (true) inside the loop', async () => {
+    expect(await ts('while (true) { await prisma.tag.findUnique({ where: { id: item.id } }); break; }')).toEqual(['QD001']);
+  });
+
+  it.each([
+    ['with braces', "case 'a': { await prisma.tag.findUnique({ where: { id: item.id } }); break; }"],
+    ['without braces', "case 'a': await prisma.tag.findUnique({ where: { id: item.id } }); break;"],
+    ['inside an if', "case 'a': if (item.ok) { await prisma.tag.findUnique({ where: { id: item.id } }); break; }"],
+  ])('still reports a query before a break that only leaves a switch, %s', async (_, body) => {
+    expect(await ts(`switch (item.type) { ${body} }`)).toEqual(['QD001']);
+  });
+
+  it('does not report a query returned from a switch', async () => {
+    expect(await ts("switch (item.type) { case 'a': { return prisma.tag.findUnique({ where: { id: item.id } }); } }")).toEqual([]);
+  });
+
   it('lowers the severity of a call that takes a list of ids', async () => {
     const [f] = await run({ 'a.ts': 'const load = (ids) => prisma.user.findMany({ where: { id: { in: ids } } });\nexport async function run(teams) {\n  for (const t of teams) { const userIds = t.members; await load(userIds); }\n}' });
     expect(f).toMatchObject({ ruleId: 'QD006', severity: 'low' });

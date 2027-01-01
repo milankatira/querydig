@@ -426,19 +426,36 @@ export class Analyzer {
   /** The loop ends right after this call (`await use(x); return x;`), so it runs at most once. */
   private endsLoop(node: TSNode, ctx: Ctx): boolean {
     if (ctx.depth > 1) return false; // still once per item of the outer loop
-    let ends = false;
-    for (let n = node, i = 0; n.parent && i < 40; n = n.parent, i++) {
+    let leaves = false; // return / throw: out of every loop
+    let breaks = false; // break: out of the nearest loop or switch only
+    for (let n = node, i = 0; n.parent && i < 60; n = n.parent, i++) {
       const p = n.parent;
-      if (/^(return_statement|throw_statement|raise_statement)$/.test(p.type)) ends = true;
+      if (/^(return_statement|throw_statement|raise_statement)$/.test(p.type)) leaves = true;
       // a callback (`ids.map((id) => { return load(id); })`) returns to the loop, not out of it
       if (this.spec.functions.includes(p.type) || this.spec.lambdas.includes(p.type)) return false;
       if (p.type === 'statement_block' || p.type === 'block') {
         const after = p.namedChildren.filter((c) => c.startIndex >= n.endIndex);
-        const exit = after.findIndex((c) => /^(return|break|throw|raise)_statement$/.test(c.type));
+        const exit = after.find((c) => /^(return|break|throw|raise)_statement$/.test(c.type));
         // `if (!(await allowed(x))) continue;` on the way there goes on to the next item
-        if (exit >= 0 && !/\bcontinue\b/.test(this.src.slice(n.startIndex, after[exit].startIndex))) ends = true;
+        if (exit && !/\bcontinue\b/.test(this.src.slice(n.startIndex, exit.startIndex))) {
+          if (exit.type === 'break_statement') breaks = true;
+          else leaves = true;
+        }
       }
-      if (this.spec.loops.includes(p.type)) return ends;
+      if (/switch|select_statement|expression_case|communication_case/.test(p.type)) breaks = false;
+      if (this.spec.loops.includes(p.type) || /^(while|do|for)\w*_statement$/.test(p.type)) {
+        if (leaves) return true;
+        return breaks && !this.insideAnotherLoop(p);
+      }
+    }
+    return false;
+  }
+
+  /** Is this loop itself repeated, by an outer loop or as part of a callback? */
+  private insideAnotherLoop(loop: TSNode): boolean {
+    for (let p = loop.parent; p; p = p.parent) {
+      if (this.spec.loops.includes(p.type) || /^(while|do|for)\w*_statement$/.test(p.type)) return true;
+      if (this.spec.functions.includes(p.type) || this.spec.lambdas.includes(p.type)) return /^argument/.test(p.parent?.type ?? '');
     }
     return false;
   }
