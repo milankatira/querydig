@@ -50,6 +50,21 @@ Summary
   Query health: F (0/100)
 ```
 
+## Tested on real bugs
+
+Each of these slow queries was later fixed by the project's own team. Run on the code from just before the fix, querydig 0.13.0 flags the exact line:
+
+| Project | Line querydig flags | The team's fix |
+|---|---|---|
+| Apache Airflow | [One query per variable on bulk delete](https://github.com/apache/airflow/blob/06d4b1ea7d6e7795f1724662598e1f6885df0ac8/airflow-core/src/airflow/api_fastapi/core_api/services/public/variables.py#L188) | [#68508](https://github.com/apache/airflow/pull/68508) |
+| Apache Airflow | [One query per task instance on bulk delete](https://github.com/apache/airflow/blob/1d5150eef007c0ab8779ceab68e70dd361426b94/airflow-core/src/airflow/api_fastapi/core_api/services/public/task_instances.py#L630) | [#67304](https://github.com/apache/airflow/pull/67304) |
+| Apache Superset | [One query per dashboard datasource](https://github.com/apache/superset/blob/5f0001affc95a85556ecb48298cbf66c9ffe184f/superset/models/dashboard.py#L294) | [#37899](https://github.com/apache/superset/pull/37899) |
+| PostHog | [One upsert per viewed insight](https://github.com/PostHog/posthog/blob/3aafe19087b9e4304facea95a72c0f00a76cf0fb/posthog/api/insight.py#L2094) | [#58230](https://github.com/PostHog/posthog/pull/58230) |
+| Formbricks | [Queries repeated for each team](https://github.com/formbricks/formbricks/blob/f9a9b6d68a7ceba75c1e7a961228eb53c9c18087/apps/web/modules/survey/editor/lib/team.ts#L13) | [#10416](https://github.com/formbricks/formbricks/pull/10416) |
+| Activepieces | [One project lookup per flow](https://github.com/activepieces/activepieces/blob/ee6ecc15bda18215223fe83426d70c40b1ced0e3/packages/server/api/src/app/ee/analytics/platform-analytics-report.service.ts#L86) | [#10209](https://github.com/activepieces/activepieces/pull/10209) |
+
+These come from a test on 48 merged N+1 fixes in 12 open-source projects, where querydig caught 6. The test scanned only the files each fix changed and didn't count [queries behind function calls](#n1-queries-behind-function-calls). querydig works best on queries written directly in a loop, and misses many that come from serializers or lazy-loaded relations.
+
 ## Usage
 
 ```bash
