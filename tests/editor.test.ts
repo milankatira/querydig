@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { filterFindings, ignoreComment, ruleMarkdown } from '../src/editor.js';
+import { gradeFor } from '../src/grade.js';
 import { findRule } from '../src/rules.js';
 import type { Finding } from '../src/types.js';
 
@@ -12,6 +13,12 @@ describe('editor helpers', () => {
     expect(out.map((x) => `${x.ruleId}:${x.severity}`)).toEqual(['QD001:high', 'SQ002:critical']);
     expect(filterFindings(all, { minSeverity: 'high' }).map((x) => x.ruleId)).toEqual(['QD001', 'QD003']);
     expect(filterFindings(all, { minSeverity: 'high' }, { minSeverity: 'low' })).toHaveLength(4);
+  });
+
+  it('leaves advisory findings out of the grade until a severity is chosen', () => {
+    const all = Array.from({ length: 5 }, () => ({ ...f('QD007', 'medium'), advisory: true }));
+    expect(gradeFor(filterFindings(all, {}), 1).score).toBe(100);
+    expect(gradeFor(filterFindings(all, { rules: { QD007: 'medium' } }), 1).score).toBeLessThan(100);
   });
 
   it('uses the language comment syntax for ignore comments', () => {

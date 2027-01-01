@@ -1,5 +1,7 @@
 // Integration test: runs inside the VS Code extension host.
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vscode = require('vscode');
 
@@ -32,6 +34,15 @@ exports.run = async function () {
     for (const id of expect) assert.ok(ids.includes(id), `${file}: expected ${id}, got ${ids.join(',')}`);
     results.push(`${file}: ${d.length} diagnostics (${[...new Set(ids)].join(',')})`);
   }
+
+  // a query that runs once per row, with no loop in the file
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qd-row-'));
+  const serializer = vscode.Uri.file(path.join(dir, 'serializers.py'));
+  fs.writeFileSync(serializer.fsPath, 'from rest_framework import serializers\n\nclass RoleSerializer(serializers.ModelSerializer):\n    def get_members(self, role):\n        return list(RoleMembership.objects.filter(role=role))\n');
+  await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(serializer));
+  const row = (await diagnosticsFor(serializer)).map((x) => x.code.value);
+  assert.ok(row.includes('QD007'), `serializers.py: expected QD007, got ${row.join(',')}`);
+  results.push('serializers.py: QD007 reported');
 
   // severity mapping: critical → Error
   const ts = vscode.Uri.file(path.join(root, 'js/orders.service.ts'));
