@@ -18,7 +18,7 @@ export function filterFindings(findings: Finding[], cfg: QuerydigConfig, opts: E
     const o = cfg.rules?.[f.ruleId];
     if (o === 'off' || disabled.has(f.ruleId)) return [];
     const severity = o ?? f.severity;
-    return SEVERITY_RANK[severity] >= SEVERITY_RANK[min] ? [{ ...f, severity }] : [];
+    return SEVERITY_RANK[severity] >= SEVERITY_RANK[min] ? [{ ...f, severity, ...(o ? { advisory: undefined } : {}) }] : []; // choosing a severity opts in to counting it
   });
 }
 
