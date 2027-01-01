@@ -1,7 +1,7 @@
 name: release
 on:
   push:
-    tags: ['v*.*.*']
+    tags: ['v[0-9]*.*.*'] # not 'v*': that also matches the extension's vscode-v* tags
 jobs:
   publish:
     runs-on: ubuntu-latest
