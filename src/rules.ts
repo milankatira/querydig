@@ -73,6 +73,16 @@ export const RULES: RuleMeta[] = [
     },
   }),
 
+  r({
+    id: 'QD007', name: 'query-per-row', title: 'Query in a method that runs once per row', severity: 'medium', db: 'any',
+    why: 'Serializer methods (get_* and to_representation in Django REST Framework) and GraphQL field resolvers run once for every object in the response. There is no loop to see, but a page of 50 rows runs the query 50 times.',
+    fix: 'Load the data for the whole page first: prefetch_related / select_related / annotate on the view\'s queryset in Django, or a DataLoader in GraphQL.',
+    example: {
+      bad: "class RoleSerializer(serializers.ModelSerializer):\n    def get_members(self, role):\n        return list(RoleMembership.objects.filter(role=role))   # 1 query per role",
+      good: "# view: Role.objects.prefetch_related('memberships')\nclass RoleSerializer(serializers.ModelSerializer):\n    def get_members(self, role):\n        return list(role.memberships.all())   # already loaded",
+    },
+  }),
+
   // ---------- MongoDB ----------
   r({
     id: 'MQ001', name: 'unbounded-find', title: 'Unbounded find with empty filter', severity: 'high', db: 'mongodb',

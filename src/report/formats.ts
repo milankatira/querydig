@@ -79,7 +79,7 @@ export function renderMarkdown(s: ScanSummary, limit = 50): string {
     const path = f.trace ? `<br>${f.trace.map((t) => `\`${t.file}:${t.line}\``).join(' → ')}` : '';
     o.push(`| ${EMOJI[f.severity]} | \`${f.ruleId}\` ${RULE_MAP.get(f.ruleId)?.name ?? ''} | \`${loc}\` | ${(f.message + path + ev).replace(/\|/g, '\\|')} |`);
   }
-  if (s.findings.some((f) => f.advisory)) o.push('\n_QD006 findings are advisory: they do not affect the grade or `fail-on` unless you set a severity for QD006 in `querydig.config.json`._');
+  if (s.findings.some((f) => f.advisory)) o.push('\n_QD006 and QD007 findings are advisory: they do not affect the grade or `fail-on` unless you set a severity for the rule in `querydig.config.json`._');
   if (s.findings.length > limit) o.push(`\n…and ${s.findings.length - limit} more.`);
   o.push('');
   o.push('<details><summary>How to fix</summary>\n');

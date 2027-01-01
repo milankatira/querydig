@@ -63,7 +63,7 @@ Each of these slow queries was later fixed by the project's own team. Run on the
 | Formbricks | [Queries repeated for each team](https://github.com/formbricks/formbricks/blob/f9a9b6d68a7ceba75c1e7a961228eb53c9c18087/apps/web/modules/survey/editor/lib/team.ts#L13) | [#10416](https://github.com/formbricks/formbricks/pull/10416) |
 | Activepieces | [One project lookup per flow](https://github.com/activepieces/activepieces/blob/ee6ecc15bda18215223fe83426d70c40b1ced0e3/packages/server/api/src/app/ee/analytics/platform-analytics-report.service.ts#L86) | [#10209](https://github.com/activepieces/activepieces/pull/10209) |
 
-These come from a test on 48 merged N+1 fixes in 12 open-source projects, where querydig caught 6. The test scanned only the files each fix changed and didn't count [queries behind function calls](#n1-queries-behind-function-calls). querydig works best on queries written directly in a loop, and misses many that come from serializers or lazy-loaded relations.
+These come from a test on 48 merged N+1 fixes in 12 open-source projects, where querydig 0.13.0 caught 6. The test scanned only the files each fix changed and didn't count [queries behind function calls](#n1-queries-behind-function-calls). querydig works best on queries written directly in a loop, and misses many that come from serializers or lazy-loaded relations.
 
 ## Usage
 
@@ -112,7 +112,8 @@ Every rule has a page with the why, the fix and a before/after example: **[rule 
 | QD003 | high | any | insert/update/delete inside a loop. Use bulk APIs |
 | QD004 | high | SQL | Lazy-loaded relation in a loop (`b.author.name` without `select_related` / `includes` / `with()` / `JOIN FETCH`): Django, SQLAlchemy, Rails, Laravel, JPA |
 | QD005 | high | any | `new PrismaClient()` / `MongoClient` / `Pool` / `Sequelize` / `DataSource` created inside a handler: a new connection pool per call |
-| QD006 | medium (advisory) | any | Query in a loop [through a function call](#n1-queries-behind-function-calls), in the same file or another one (JS/TS) |
+| QD006 | medium (advisory) | any | Query in a loop [through a function call](#n1-queries-behind-function-calls), in the same file or another one (JS/TS, Python) |
+| QD007 | medium (advisory) | any | Query in a method that runs [once per row](#queries-that-run-once-per-row): Django REST Framework serializer methods, GraphQL field resolvers |
 | MQ001 | high | MongoDB | `find({})` with no limit (full collection scan) |
 | MQ002 | high | MongoDB | Unanchored or case-insensitive `$regex` |
 | MQ003 | high | MongoDB | `$where`, `$function`, `mapReduce` |
@@ -140,7 +141,7 @@ Built-in noise control: `while`/`for {}` polling loops, batching loops (`skip`/`
 
 ### N+1 queries behind function calls
 
-Most N+1 queries don't look like one: the loop is in a route, and the query is in a helper two files away. For JavaScript and TypeScript, querydig follows the calls and shows the whole path (QD006):
+Most N+1 queries don't look like one: the loop is in a route, and the query is in a helper two files away. For JavaScript, TypeScript and Python, querydig follows the calls and shows the whole path (QD006):
 
 ```text
  MEDIUM  QD006 Query in a loop, through a function call [sql]
@@ -150,11 +151,26 @@ Most N+1 queries don't look like one: the loop is in a route, and the query is i
   └─ inviteUser() runs projectInvite.create() lib/users.ts:30
 ```
 
-- Follows up to four functions, through ES and CommonJS imports, re-exports, `tsconfig` path aliases and monorepo packages.
-- Skips loops over batches, retries and functions wrapped in `cache()`. Paths that are conditional or go through three or more functions are reported as low.
+- Follows up to four functions, through ES and CommonJS imports, re-exports, `tsconfig` path aliases, monorepo packages and Python modules.
+- Follows methods too: `this.userService.find()` with an injected or typed service, `self.load()`, inherited and static methods, and shared objects such as `Users = UsersTable()`.
+- Skips loops over batches, retries, functions wrapped in `cache()`, and calls that end the loop (`return await load(id)`). Paths that are conditional or go through three or more functions are reported as low.
 - With `--diff`, it also reports a loop in an **unchanged** file when your change adds a query to a function that loop calls.
 - **Advisory for now**: QD006 doesn't affect the grade or `--fail-on`. To count it, set a severity: `"rules": { "QD006": "high" }`. To hide it, use `"off"`.
-- Not covered yet: calls through class instances (`this.userService.find()`), other languages, and the VS Code and ESLint plugins, which check one file at a time.
+- Not covered yet: Go, Java, Ruby and PHP, services whose type isn't written in the code, and the VS Code and ESLint plugins, which check one file at a time.
+
+### Queries that run once per row
+
+Some N+1 queries have no loop in your code at all. The framework calls a method for every row, and the method runs a query (QD007):
+
+```python
+class RoleSerializer(serializers.ModelSerializer):
+    def get_members(self, role):
+        return list(RoleMembership.objects.filter(role=role))  # 1 query per role
+```
+
+querydig checks `get_*`, `to_representation` and `serialize` methods in `*Serializer` classes, and `@ResolveField` / `@FieldResolver` methods in GraphQL. Like QD006, it's advisory for now.
+
+No static scanner finds every N+1. A missing `prefetch_related` or `select_related` often can't be seen from the code alone, so also watch the query count in tests or production.
 
 ## VS Code extension
 
@@ -511,7 +527,7 @@ console.log(summary.bySeverity, summary.grade);
 - Repo-wide index recommendations and PR comments.
 - Kotlin and C#.
 - Test-runner mode (Vitest/Jest) to confirm static findings at runtime.
-- QD006 (N+1 through function calls) for class methods and services, other languages and the VS Code extension.
+- QD006 (N+1 through function calls) for Go, Java, Ruby and PHP, and in the VS Code extension.
 - Incremental cache.
 
 ## License
