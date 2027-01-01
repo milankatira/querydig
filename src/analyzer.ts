@@ -263,6 +263,8 @@ export function sqlShape(sql: string): { table?: string; filterKeys: string[]; s
 /** React Query's in-memory cache, and Prisma's SQL fragment helpers (`Prisma.raw('t.id')`). */
 const NOT_A_DB_RE = /(^|\.)(queryClient|getQueryCache\(\)|queryCache|Prisma)$|QueryCache\(\)/;
 
+const STRIPE_RESOURCE_RE = /^(subscriptions|subscriptionItems|customers|invoices|invoiceItems|prices|products|paymentIntents|paymentMethods|refunds|charges|coupons|promotionCodes)$/;
+
 const NOT_PER_ROW = /^get_(queryset|fields?|attrs|extra_kwargs|serializer\w*|initial|default\w*|validators|unique\w*|validation\w*|field_names|model\w*|build\w*|object|context\w*|value|attribute)$/;
 
 /** Methods that a serializer (DRF, Sentry) or GraphQL runs for every row it returns. */
@@ -735,6 +737,20 @@ export class Analyzer {
     return node.namedChildren.some((c) => this.containsQuery(c, depth + 1));
   }
 
+  /** Calls that look like queries but go elsewhere: Kysely's SQL tree, the Stripe API, a tRPC client. */
+  private isOtherClient(receiver: string): boolean {
+    const parts = receiver.split('.');
+    const last = parts[parts.length - 1];
+    // `WhereNode.create()` builds a piece of SQL; only names imported from kysely count
+    if (parts.length === 1 && /^[A-Z]\w*Node$/.test(last)) {
+      return new RegExp(`import\\s*(type\\s*)?\\{[^}]*\\b${last}\\b[^}]*\\}\\s*from\\s*['"]kysely['"]`).test(this.src);
+    }
+    if (parts.length > 1 && /^(stripe|stripeClient)$/i.test(parts[0])) return true;
+    if (parts.length === 2 && parts[0] === 'client' && STRIPE_RESOURCE_RE.test(last)) return /\bStripe(Client)?\b/.test(this.src);
+    // `utils.client.posts.byId.query()`, `trpc.posts.byId.query()`
+    return parts.length > 2 && (/^(utils|trpcUtils)\.client\./.test(receiver) || /^(trpc|trpcClient)\./.test(receiver));
+  }
+
   isOverResults(iterable: TSNode): boolean {
     const id = this.rootIdent(iterable);
     if (id && this.queryVars.has(id)) return true;
@@ -764,6 +780,7 @@ export class Analyzer {
     const receiver = this.path(receiverNode);
     if (BUILTIN_ROOTS.has(receiver.split(/[.([]/)[0])) return null;
     if (this.isJs && (NOT_A_DB_RE.test(receiver) || (/^\w*cache$/i.test(receiver) && /\bgetQueryCache\(/.test(this.src)))) return null;
+    if (this.isJs && this.isOtherClient(receiver)) return null;
     const args = this.argNodes(node);
     const first = args[0];
 
