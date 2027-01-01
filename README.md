@@ -22,7 +22,7 @@ npx querydig            # scan the current directory
 Or paste code into the **[browser playground](https://milankatira.github.io/querydig/playground/)**: same rules, nothing to install, nothing uploaded. Or get findings as you type with the **[VS Code extension](https://marketplace.visualstudio.com/items?itemName=milanKatira.querydig)**.
 
 - **Runs locally.** No account, no server, your code never leaves the machine.
-- **Fast.** Tree-sitter (WASM) parsing in a worker pool: about 2,000 files in under 1 second.
+- **Fast.** Tree-sitter (WASM) parsing in a worker pool: about 2,000 files in 3 to 4 seconds on a laptop.
 - **Multi-language.** JavaScript, TypeScript, Python, Go, Java, Ruby and PHP.
 - **Multi-database.** MongoDB (Mongoose, native driver, PyMongo/Motor, mongo-go-driver) and SQL (Prisma, Drizzle, Kysely, Supabase, TypeORM, Sequelize, pg/mysql2/knex raw, Django ORM, SQLAlchemy, DB-API cursors, GORM/xorm, `database/sql`, Spring Data JPA, Hibernate, JDBC/JdbcTemplate, jOOQ, ActiveRecord, Sequel, Laravel Eloquent/Query Builder, Doctrine, PDO/mysqli). MongoDB also via the Java driver, Spring Data MongoDB, Mongoid and the MongoDB PHP library.
 - **Live evidence (optional).** Point `--uri` at a MongoDB or Postgres replica to confirm full scans, missing and unused indexes, and slow queries.
@@ -352,7 +352,7 @@ await User.findById(id); // querydig-ignore QD001 -- bounded to 3 items
 }
 ```
 
-By default querydig skips `node_modules`, build output, vendored code, `.gitignore`d files, tests, specs, fixtures, benchmarks, migrations and seeds. Pass `--include-tests` to scan them too.
+By default querydig skips `node_modules`, build output, vendored code, `.gitignore`d files, tests, specs, fixtures, benchmarks, migrations, seeds, backfills and `scripts/` folders. Pass `--include-tests` to scan them too.
 
 ## CI
 
@@ -433,7 +433,7 @@ npx -y querydig --baseline .querydig-baseline.json --fail-on high
 ```yaml
 repos:
   - repo: https://github.com/milankatira/querydig
-    rev: v0.12.2
+    rev: v0.13.0
     hooks:
       - id: querydig
 ```

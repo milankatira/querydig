@@ -66,7 +66,7 @@ export function renderMarkdown(s: ScanSummary, limit = 50): string {
   for (const k of ['critical', 'high', 'medium', 'low'] as Severity[]) o.push(`| ${EMOJI[k]} ${k} | ${s.bySeverity[k]} |`);
   o.push('');
   if (!s.findings.length) {
-    o.push('✅ No query performance issues found.');
+    o.push(s.filesScanned ? '✅ No query performance issues found.' : 'No supported source files to scan, so nothing was checked.');
     o.push('');
     o.push(MD_FOOTER);
     return o.join('\n');

@@ -11,7 +11,7 @@ const SEV_COLOR: Record<Severity, (s: string) => string> = {
 
 const GRADE_COLOR: Record<string, (s: string) => string> = { A: pc.green, B: pc.green, C: pc.yellow, D: pc.red, F: pc.red };
 
-export function renderTerminal(s: ScanSummary, opts: { limit?: number; verbose?: boolean } = {}): string {
+export function renderTerminal(s: ScanSummary, opts: { limit?: number; verbose?: boolean; partial?: boolean } = {}): string {
   const out: string[] = [];
   const limit = opts.limit ?? 25;
   out.push('');
@@ -22,6 +22,13 @@ export function renderTerminal(s: ScanSummary, opts: { limit?: number; verbose?:
   }
   for (const w of s.live?.warnings ?? []) out.push(pc.yellow(`  ! ${w}`));
   out.push('');
+
+  if (!s.filesScanned) {
+    out.push(pc.yellow(pc.bold(opts.partial ? 'No changed or selected files to scan.' : 'No supported source files found, so nothing was checked.')));
+    if (!opts.partial) out.push(pc.dim('  querydig reads JS/TS, Python, Go, Java, Ruby and PHP. Check the path, .gitignore and "ignore"/"include" in querydig.config.json.\n  Tests, migrations, seeds and scripts are skipped: add --include-tests to scan them.'));
+    out.push('');
+    return out.join('\n');
+  }
 
   if (!s.findings.length) {
     out.push(pc.green(pc.bold('✔ No query performance issues found.')));
