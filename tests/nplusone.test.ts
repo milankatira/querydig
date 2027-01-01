@@ -134,7 +134,9 @@ describe('queries on a relation of the current row (Django)', () => {
 });
 
 describe('false alarms', () => {
-  const ts = (body: string, head = '') => ids({ 'a.ts': `${head}\nexport async function run(items) {\n  for (const item of items) {\n    ${body}\n  }\n}` });
+  // writes (QD003) count here too
+  const all = async (files: Record<string, string>) => (await run(files, ['QD001', 'QD002', 'QD003', 'QD006', 'QD007'])).map((f) => f.ruleId);
+  const ts = (body: string, head = '') => all({ 'a.ts': `${head}\nexport async function run(items) {\n  for (const item of items) {\n    ${body}\n  }\n}` });
   it.each<[string, string]>([
     ['a query right before return', 'if (item.ok) { await prisma.user.findUnique({ where: { id: item.id } }); return item; }'],
     ['a returned query', 'if (item.ok) return prisma.user.findUnique({ where: { id: item.id } });'],
@@ -143,6 +145,23 @@ describe('false alarms', () => {
     ['Prisma SQL fragments', 'parts.push(Prisma.raw(item.column));'],
   ])('does not report %s', async (_, body) => {
     expect(await ts(body)).toEqual([]);
+  });
+
+  it.each<[string, string, string]>([
+    ['Kysely SQL tree nodes', 'where = WhereNode.create(item);', "import { type SelectQueryNode, WhereNode } from 'kysely';"],
+    ['Stripe API calls', 'await stripe.subscriptions.update(item.id, { metadata: {} });', "import Stripe from 'stripe';"],
+    ['Stripe API calls through a wrapper', 'await request((client) => client.subscriptions.update(item.id, { metadata: {} }));', "import { StripeClient } from './stripe';"],
+    ['tRPC client calls', 'await utils.client.skills.byName.query({ name: item.name });', ''],
+  ])('does not report %s', async (_, body, head) => {
+    expect(await ts(body, head)).toEqual([]);
+  });
+
+  it.each<[string, string, string]>([
+    ['a model named like a node', 'await WorkflowNode.create({ name: item.name });', "import { WorkflowNode } from './models';"],
+    ['a subscriptions table in a file that uses Stripe', 'await prisma.subscription.update({ where: { id: item.id }, data: { a: 1 } });', "import Stripe from 'stripe';"],
+    ['a database client', "await client.query('SELECT id FROM users WHERE id = $1', [item.id]);", "import Stripe from 'stripe';"],
+  ])('still reports %s', async (_, body, head) => {
+    expect(await ts(body, head)).toHaveLength(1);
   });
 
   it('still reports a query when only another branch leaves the loop', async () => {
