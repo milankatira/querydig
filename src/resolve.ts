@@ -142,12 +142,40 @@ export function createResolver(root: string, files: string[]): ModuleResolver {
     return undefined;
   };
 
+  let pyRoots: string[] | undefined;
+  /** `app.users`, `.users`, `..models`: from the importing package, its parent folders, or a package root. */
+  const python = (from: string, spec: string): string | undefined => {
+    const dots = /^\.*/.exec(spec)![0].length;
+    const path = spec.slice(dots).replace(/\./g, '/');
+    const at = (dir: string) => {
+      const p = path ? under(dir, path) : dir;
+      return known.has(`${p}.py`) ? `${p}.py` : known.has(posix.join(p, '__init__.py')) ? posix.join(p, '__init__.py') : undefined;
+    };
+    let dir = dirOf(from);
+    if (dots) {
+      for (let i = 1; i < dots; i++) dir = dirOf(dir);
+      return at(dir);
+    }
+    for (;; dir = dirOf(dir)) {
+      const hit = at(dir);
+      if (hit && hit !== from) return hit;
+      if (!dir) break;
+    }
+    pyRoots ??= [...new Set(files.filter((f) => f.endsWith('/__init__.py')).map(dirOf).filter((d) => !known.has(posix.join(dirOf(d), '__init__.py'))).map(dirOf))];
+    for (const r of pyRoots) {
+      const hit = at(r);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+
   return (from, spec) => {
     const dir = dirOf(from);
     const key = `${dir}|${spec}`;
     if (memo.has(key)) return memo.get(key);
     let hit: string | undefined;
-    if (spec.startsWith('.')) hit = file(under(dir, spec));
+    if (from.endsWith('.py')) hit = python(from, spec);
+    else if (spec.startsWith('.')) hit = file(under(dir, spec));
     else {
       const map = aliases(dir);
       hit = (map ? fromAlias(map, spec) : undefined) ?? fromWorkspace(spec);

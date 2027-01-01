@@ -1,4 +1,4 @@
-import { GraphBuilder, type FileGraph } from './callgraph.js';
+import { GraphBuilder, PER_ROW_FIX, type FileGraph } from './callgraph.js';
 import { digest } from './hash.js';
 import { LANGS, type LangSpec } from './languages.js';
 import { PLUGINS, type CallInfo, type LangPlugin } from './langs/index.js';
@@ -185,7 +185,7 @@ const DEFAULT_TEST_LOOP_BREAKERS = new Set(['while_statement', 'do_statement']);
 // ---------------------------------------------------------------------------
 
 const IGNORE_RE = /querydig-ignore(?!-file)(?:[\s:]+((?:[A-Z]{2}\d{3}[\s,]*)+))?/;
-const BRANCHES = new Set(['if_statement', 'ternary_expression', 'binary_expression', 'switch_case', 'switch_default', 'catch_clause', 'statement_block']);
+const BRANCHES = new Set(['if_statement', 'ternary_expression', 'binary_expression', 'switch_case', 'switch_default', 'catch_clause', 'statement_block', 'conditional_expression', 'boolean_operator', 'except_clause', 'block']);
 /** Members of a list: `chunk.map(...)` uses the batch as a whole, `batch.id` means it is one record. */
 const LIST_MEMBERS = '(?:map|flatMap|filter|forEach|reduce|some|every|find|includes|indexOf|length|slice|join|at|keys|values|entries|sort|concat|size|stream|isEmpty|toArray|get|add|addAll|append|extend|index|count|all|pluck|toList|first|last)';
 const BATCH_RE = /batch|chunk|(^|[^a-z])pages?\b|attempt|retries/i;
@@ -207,7 +207,12 @@ export interface QueryCall {
   confidence: Confidence;
   shapeId?: string;
 }
-export interface Ctx { depth: number; over: boolean; loopLine?: number; overVar?: string; loopVars?: string[]; iterName?: string;
+export interface Ctx {
+  /** inside a method that runs once per row */
+  perRow?: { kind: 'serializer' | 'graphql'; name: string; row?: string };
+  /** inside a while loop that walks up a tree */
+  walk?: { vars: string[]; line: number };
+  depth: number; over: boolean; loopLine?: number; overVar?: string; loopVars?: string[]; iterName?: string;
   /** loops that run once per item (not per batch or retry), and the line of the innermost one */
   itemLoops?: number; itemLoopLine?: number }
 
@@ -255,12 +260,48 @@ export function sqlShape(sql: string): { table?: string; filterKeys: string[]; s
   return { table: table ? unq(table) : undefined, filterKeys: [...new Set(filterKeys)], sortKeys, hasLimit: /\blimit\b|\bfetch\s+first\b/i.test(sql) };
 }
 
+/** React Query's in-memory cache, and Prisma's SQL fragment helpers (`Prisma.raw('t.id')`). */
+const NOT_A_DB_RE = /(^|\.)(queryClient|getQueryCache\(\)|queryCache|Prisma)$|QueryCache\(\)/;
+
+const NOT_PER_ROW = /^get_(queryset|fields?|attrs|extra_kwargs|serializer\w*|initial|default\w*|validators|unique\w*|validation\w*|field_names|model\w*|build\w*|object|context\w*|value|attribute)$/;
+
+/** Methods that a serializer (DRF, Sentry) or GraphQL runs for every row it returns. */
+function perRowMethod(node: TSNode, lang: LangId): Ctx['perRow'] {
+  const name = node.childForFieldName('name')?.text;
+  if (!name) return undefined;
+  if (lang === 'python') {
+    if (node.type !== 'function_definition' || !/^(get_\w+|to_representation|serialize)$/.test(name) || NOT_PER_ROW.test(name)) return undefined;
+    let p = node.parent;
+    if (p?.type === 'decorated_definition') p = p.parent;
+    const cls = p?.type === 'block' ? p.parent : null;
+    if (cls?.type !== 'class_definition') return undefined;
+    if (!/Serializer/.test(`${cls.childForFieldName('name')?.text} ${cls.childForFieldName('superclasses')?.text ?? ''}`)) return undefined;
+    // (self, obj): one object, not a list
+    const params = (node.childForFieldName('parameters')?.namedChildren ?? []).map((c) => /^\w+/.exec(c.text)?.[0] ?? '');
+    const obj = params[1];
+    return params[0] === 'self' && obj && !/(list|items|objs|objects|queryset|data)$/i.test(obj) ? { kind: 'serializer', name, row: obj } : undefined;
+  }
+  if (node.type !== 'method_definition') return undefined;
+  for (let d = previousNamed(node); d?.type === 'decorator'; d = previousNamed(d)) {
+    if (/^@(ResolveField|FieldResolver)\b/.test(d.text)) return { kind: 'graphql', name };
+  }
+  return undefined;
+}
+
+function previousNamed(node: TSNode): TSNode | undefined {
+  const all = node.parent?.namedChildren ?? [];
+  const i = all.findIndex((c) => same(c, node));
+  return i > 0 ? all[i - 1] : undefined;
+}
+
 export class Analyzer {
   lines: string[];
   findings: Finding[] = [];
   shapes: QueryShape[] = [];
   queryVars = new Set<string>();
   lazySeen = new Set<string>();
+  /** variables that hold one row: loop variables, and the object a serializer method gets */
+  rows: string[] = [];
   hasMongo: boolean;
   hasSql: boolean;
   hasMongoose: boolean;
@@ -270,7 +311,7 @@ export class Analyzer {
   isJs: boolean;
 
   readonly plugin: LangPlugin | undefined;
-  /** call graph for QD006 (JS/TS) */
+  /** call graph for QD006 (JS/TS, Python) */
   readonly calls: GraphBuilder | undefined;
 
   constructor(readonly src: string, readonly opts: AnalyzeOptions, readonly spec: LangSpec) {
@@ -284,7 +325,7 @@ export class Analyzer {
     this.hasKysely = /\bkysely\b/i.test(src);
     this.hasSupabase = /@supabase\//.test(src);
     this.isJs = spec.id === 'javascript' || spec.id === 'typescript' || spec.id === 'tsx';
-    if (this.isJs) this.calls = new GraphBuilder(opts.relPath, opts.lang, src);
+    if (this.isJs || spec.id === 'python') this.calls = new GraphBuilder(opts.relPath, opts.lang, src);
   }
 
   run(root: TSNode): Finding[] {
@@ -334,7 +375,8 @@ export class Analyzer {
   private visitNode(node: TSNode, ctx: Ctx): void {
     const t = node.type;
     if (t === 'comment') return;
-    if (this.spec.functions.includes(t)) ctx = { depth: 0, over: false };
+    if (this.spec.functions.includes(t)) ctx = { depth: 0, over: false, perRow: this.calls ? perRowMethod(node, this.spec.id) : undefined };
+    else if (ctx.perRow && this.spec.lambdas.includes(t) && this.spec.id === 'python') ctx = { ...ctx, perRow: undefined };
     if (ctx.depth > 0 && ctx.loopVars?.length) checkLazyAccess(this, node, ctx, this.lazySeen);
     if (t === 'new_expression') checkClientPerCall(this, node);
 
@@ -352,42 +394,105 @@ export class Analyzer {
     const before = calls.conditional;
     let always: TSNode | null = null;
     if (t === 'if_statement' || t === 'ternary_expression') always = node.childForFieldName('condition');
+    else if (t === 'conditional_expression') always = node.namedChildren[1] ?? null; // a if cond else b
+    else if (t === 'boolean_operator') always = node.childForFieldName('left');
     else if (t === 'binary_expression') always = /^(&&|\|\||\?\?)$/.test(node.childForFieldName('operator')?.type ?? '') ? node.childForFieldName('left') : node;
+    const block = t === 'statement_block' || t === 'block';
     for (const c of node.namedChildren) {
-      if (t !== 'statement_block') calls.conditional = before + (always === node || same(c, always) ? 0 : 1);
+      if (!block) calls.conditional = before + (always === node || same(c, always) ? 0 : 1);
       this.visit(c, ctx);
       // `if (cached) return cached;`: what follows only runs on a cache miss
-      if (t === 'statement_block' && c.type === 'if_statement' && /cache|memo/i.test(c.childForFieldName('condition')?.text ?? '') && /\breturn\b/.test(c.childForFieldName('consequence')?.text ?? '')) calls.conditional++;
+      if (block && c.type === 'if_statement' && /cache|memo/i.test(c.childForFieldName('condition')?.text ?? '') && /\breturn\b/.test(c.childForFieldName('consequence')?.text ?? '')) calls.conditional++;
     }
     calls.conditional = before;
   }
 
   /** Record `helper()` / `ns.helper()` for the call graph, and whether it runs once per item of a loop. */
   private recordCall(callee: TSNode, node: TSNode, ctx: Ctx, over = ctx.over): void {
-    let name: string;
-    let ns: string | undefined;
-    if (callee.type === 'identifier') name = callee.text;
-    else if (callee.type === 'member_expression') {
-      const o = callee.childForFieldName('object');
-      if (o?.type !== 'identifier' || this.calls!.graph.imports[o.text]?.name !== '*') return;
-      ns = o.text;
-      name = callee.childForFieldName('property')?.text ?? '';
-    } else return;
+    const ref = this.calleeRef(callee);
     const line = node.startPosition.row + 1;
-    if (this.isSuppressed('QD006', line)) return;
-    this.calls!.addCall(name, ns, line);
-    if (!ctx.itemLoops || ctx.loopVars?.includes(ns ?? name)) return;
+    if (!ref || this.isSuppressed('QD006', line)) return;
+    this.calls!.addCall({ ...ref, line });
+    const perRow = !!ctx.perRow && !ctx.itemLoops;
+    if ((!ctx.itemLoops && !perRow) || (!ref.cls && ctx.loopVars?.includes(ref.ns ?? ref.name))) return;
+    if (!perRow && this.endsLoop(node, ctx)) return;
     const endRow = Math.min(node.endPosition.row, node.startPosition.row + 2);
     this.calls!.graph.loopCalls.push({
-      name, ns, line, column: node.startPosition.column + 1, conditional: false, loopLine: ctx.itemLoopLine ?? line, over, within: this.calls!.owner?.name,
+      ...ref, line, ...(perRow ? { perRow } : {}), ...(this.takesBatch(node) ? { batch: true } : {}), column: node.startPosition.column + 1, conditional: false, loopLine: ctx.itemLoopLine ?? line, over, within: this.calls!.owner?.name,
       snippet: this.lines.slice(node.startPosition.row, endRow + 1).map((l) => l.replace(/\s+$/, '')).join('\n').trim(),
     });
+  }
+
+  /** The loop ends right after this call (`await use(x); return x;`), so it runs at most once. */
+  private endsLoop(node: TSNode, ctx: Ctx): boolean {
+    if (ctx.depth > 1) return false; // still once per item of the outer loop
+    let leaves = false; // return / throw: out of every loop
+    let breaks = false; // break: out of the nearest loop or switch only
+    for (let n = node, i = 0; n.parent && i < 60; n = n.parent, i++) {
+      const p = n.parent;
+      if (/^(return_statement|throw_statement|raise_statement)$/.test(p.type)) leaves = true;
+      // a callback (`ids.map((id) => { return load(id); })`) returns to the loop, not out of it
+      if (this.spec.functions.includes(p.type) || this.spec.lambdas.includes(p.type)) return false;
+      if (p.type === 'statement_block' || p.type === 'block') {
+        const after = p.namedChildren.filter((c) => c.startIndex >= n.endIndex);
+        const exit = after.find((c) => /^(return|break|throw|raise)_statement$/.test(c.type));
+        // `if (!(await allowed(x))) continue;` on the way there goes on to the next item
+        if (exit && !/\bcontinue\b/.test(this.src.slice(n.startIndex, exit.startIndex))) {
+          if (exit.type === 'break_statement') breaks = true;
+          else leaves = true;
+        }
+      }
+      if (/switch|select_statement|expression_case|communication_case/.test(p.type)) breaks = false;
+      if (this.spec.loops.includes(p.type) || /^(while|do|for)\w*_statement$/.test(p.type)) {
+        if (leaves) return true;
+        return breaks && !this.insideAnotherLoop(p);
+      }
+    }
+    return false;
+  }
+
+  /** Is this loop itself repeated, by an outer loop or as part of a callback? */
+  private insideAnotherLoop(loop: TSNode): boolean {
+    for (let p = loop.parent; p; p = p.parent) {
+      if (this.spec.loops.includes(p.type) || /^(while|do|for)\w*_statement$/.test(p.type)) return true;
+      if (this.spec.functions.includes(p.type) || this.spec.lambdas.includes(p.type)) return /^argument/.test(p.parent?.type ?? '');
+    }
+    return false;
+  }
+
+  /** Called with a list of ids: one batched call per group, not one per row. */
+  private takesBatch(call: TSNode): boolean {
+    return this.argNodes(call).some((a) => {
+      const values = a.type === 'object' ? a.namedChildren.map((c) => (c.type === 'pair' ? c.childForFieldName('value') : c)) : [a.type === 'keyword_argument' ? a.childForFieldName('value') : a];
+      return values.some((v) => !!v && /(^ids|Ids|_ids)$/.test(this.path(v)));
+    });
+  }
+
+  /** `f`, `ns.f`, `Class.f`, `service(log).f`, `this.f` / `self.f` and `this.field.f`. */
+  private calleeRef(callee: TSNode): { name: string; ns?: string; cls?: string; field?: string } | undefined {
+    if (callee.type === 'identifier') return { name: callee.text };
+    const mf = this.spec.member[callee.type];
+    if (!mf) return undefined;
+    let o = callee.childForFieldName(mf[0]);
+    const name = callee.childForFieldName(mf[1])?.text ?? '';
+    const g = this.calls!.graph;
+    const isSelf = (n: TSNode | null) => n?.type === 'this' || (this.spec.id === 'python' && n?.type === 'identifier' && /^(self|cls)$/.test(n.text));
+    const cls = this.calls!.owner?.name.split('.')[0];
+    const inClass = this.calls!.owner?.name.includes('.');
+    if (isSelf(o)) return inClass ? { name, cls } : undefined;
+    const om = o ? this.spec.member[o.type] : undefined;
+    if (o && om && isSelf(o.childForFieldName(om[0]))) return inClass ? { name, cls, field: o.childForFieldName(om[1])?.text } : undefined;
+    // userService(log).list(), UserService().list()
+    if (o && this.spec.call.includes(o.type)) o = o.childForFieldName('function');
+    return o?.type === 'identifier' && (g.imports[o.text] || g.classes[o.text] || g.instances[o.text]) ? { name, ns: o.text } : undefined;
   }
 
   /** Loops over batches, retries and short literal lists run a bounded number of times. */
   private isItemLoop(node: TSNode, iterable: TSNode | null, vars?: TSNode | null): boolean {
     if (iterable) {
-      if (iterable.type === 'array') return false;
+      let list = iterable;
+      while (/^(as_expression|satisfies_expression|parenthesized_expression)$/.test(list.type) && list.namedChildren[0]) list = list.namedChildren[0];
+      if (/^(array|list|tuple|set)$/.test(list.type)) return false;
       const own = this.path(iterable) || iterable.text.slice(0, 200);
       return !BATCH_RE.test(own) && !BATCH_RE.test(vars?.text.slice(0, 200) ?? '');
     }
@@ -457,6 +562,19 @@ export class Analyzer {
     };
   }
 
+  /**
+   * `while (parentId) { const p = await Doc.findByPk(parentId); parentId = p.parentId; }` walks up a tree
+   * with one query per level. Paging with a cursor has the same shape, and is fine.
+   */
+  private parentWalk(node: TSNode): Ctx['walk'] {
+    const cond = node.childForFieldName('condition');
+    const body = node.childForFieldName('body');
+    if (!cond || !body || cond.text.length > 120) return undefined;
+    const vars = this.identsOf(cond).filter((v) => !/cursor|token|offset|page|after|next|last|batch|skip|retr|attempt|^(null|undefined|None)$/i.test(v)
+      && new RegExp(`(^|[^\\w.$])${v.replace(/\$/g, '\\$')}\\s*=\\s*[^=]*[\\w$)\\]](\\?\\.|\\.|\\[)[\\w'"]*(parent|ancestor|superior|manager|root)`, 'i').test(body.text));
+    return vars.length ? { vars, line: node.startPosition.row + 1 } : undefined;
+  }
+
   visitLoop(node: TSNode, ctx: Ctx): void {
     const t = node.type;
     const id = this.spec.id;
@@ -464,7 +582,8 @@ export class Analyzer {
 
     // while / do-while are usually polling or batching loops: don't count as N+1 loops
     if (DEFAULT_TEST_LOOP_BREAKERS.has(t)) {
-      for (const c of node.namedChildren) this.visit(c, ctx);
+      const walk = this.parentWalk(node);
+      for (const c of node.namedChildren) this.visit(c, walk ? { ...ctx, walk } : ctx);
       return;
     }
 
@@ -536,6 +655,7 @@ export class Analyzer {
   }
 
   visitCall(node: TSNode, ctx: Ctx): void {
+    this.rows = [...(ctx.loopVars ?? []), ...(ctx.perRow?.row ? [ctx.perRow.row] : [])];
     const q = this.classify(node);
     if (q) this.evaluate(q, ctx);
     if (this.plugin?.visitCall?.(node, ctx, this)) return;
@@ -643,6 +763,7 @@ export class Analyzer {
     if (!method || !receiverNode) return null;
     const receiver = this.path(receiverNode);
     if (BUILTIN_ROOTS.has(receiver.split(/[.([]/)[0])) return null;
+    if (this.isJs && (NOT_A_DB_RE.test(receiver) || (/^\w*cache$/i.test(receiver) && /\bgetQueryCache\(/.test(this.src)))) return null;
     const args = this.argNodes(node);
     const first = args[0];
 
@@ -655,7 +776,7 @@ export class Analyzer {
     } else if (id === 'python') {
       if (/(^|\.)objects(\.|\(|$)|_set$/.test(receiver) && DJANGO_OPS[method]) def = op(DJANGO_OPS[method], 'sql', 'none', 'django');
       else if (/session|\bdb\b/i.test(receiver) && SQLA_OPS[method] && !/\.objects/.test(receiver)) def = op(SQLA_OPS[method], 'sql', 'none', 'sqlalchemy');
-      else def = PY_OPS[method];
+      else def = this.djangoRelationOp(method, receiver, args) ?? PY_OPS[method];
       if (def && method === 'find' && first && first.type === 'string') return null; // str.find / soup.find
     } else if (id === 'go') {
       if (method === 'Find') {
@@ -732,6 +853,19 @@ export class Analyzer {
     return q;
   }
 
+  /**
+   * `row.tags.count()`, `row.tags.filter(...)`: a query on a relation of the current row, which ignores
+   * anything prefetched. `row.tags.all()` uses the prefetched rows, so it isn't one.
+   */
+  private djangoRelationOp(method: string, receiver: string, args: TSNode[]): OpDef | undefined {
+    const m = /^(\w+)\.([a-z]\w*)$/.exec(receiver);
+    if (!m || !this.rows.includes(m[1]) || !/\bdjango\b|rest_framework/.test(this.src)) return undefined;
+    if (!args.length) return /^(count|exists|first|last)$/.test(method) ? op(method === 'count' ? 'count' : 'read', 'sql', 'none', 'django') : undefined;
+    const keywords = args.every((a) => a.type === 'keyword_argument' || (a.type === 'call' && a.text.startsWith('Q(')) || a.type === 'binary_operator');
+    if (/^(filter|exclude|get)$/.test(method) ? keywords : method === 'values_list' || method === 'order_by') return op(method === 'get' ? 'read' : 'readMany', 'sql', 'none', 'django');
+    return undefined;
+  }
+
   /** Query-builder entry points: Drizzle `db.select()`, Kysely `db.selectFrom('t')`, Supabase `supabase.from('t')`. */
   builderOp(method: string, receiver: string, first: TSNode | undefined): OpDef | undefined {
     const recv = receiver.replace(/^this\./, '');
@@ -788,7 +922,7 @@ export class Analyzer {
 
     // ---- loops ------------------------------------------------------
     const paginating = q.chain.some((c) => /^(skip|Skip|offset|Offset)$/.test(c.name) || (/^(Limit)$/.test(c.name) && c.args.includes(',')));
-    if (ctx.depth > 0 && !paginating && !this.targetVariesPerIteration(q, ctx)) {
+    if (ctx.depth > 0 && !paginating && !this.targetVariesPerIteration(q, ctx) && !this.endsLoop(q.node, ctx)) {
       const rawWrite = q.kind === 'raw' && /^\s*(insert|update|delete|replace)\b/i.test(q.args[0] ? stripQuotes(q.args[0].text) : '');
       const nested = ctx.depth >= 2 ? ` It is nested ${ctx.depth} loops deep, so the number of queries grows multiplicatively.` : '';
       if (q.kind === 'write' || q.kind === 'batchWrite' || rawWrite) {
@@ -812,11 +946,30 @@ export class Analyzer {
       }
     }
 
+    if (ctx.depth === 0 && ctx.walk && q.kind === 'read' && q.args.some((a) => this.identsOf(a).some((v) => ctx.walk!.vars.includes(v)))) {
+      this.add('QD001', q.node, q, {
+        severity: 'medium',
+        message: `\`${target}()\` runs once per level while walking up the tree (loop at line ${ctx.walk.line}).`,
+        fix: 'Load all the ancestors in one query with a recursive CTE ($graphLookup in MongoDB), or store the path on each row.',
+      });
+    }
+    if (ctx.depth === 0 && ctx.perRow && q.confidence !== 'low' && q.db !== 'unknown') this.perRowFinding(q.node, q, target, ctx.perRow);
+
     if (q.db === 'mongodb') this.mongoRules(q);
     if (q.db === 'sql') this.sqlOrmRules(q);
     if (q.db === 'sql' && this.isJs) this.builderRules(q);
     if (q.db === 'sql' && q.kind !== 'write' && q.kind !== 'batchWrite') this.sqlExistenceRules(q);
     this.plugin?.extraRules?.(q, ctx, this);
+  }
+
+  /** QD007: a query in a method the framework calls for every row of a response. */
+  private perRowFinding(node: TSNode, q: QueryCall, target: string, per: NonNullable<Ctx['perRow']>): void {
+    this.add('QD007', node, q, {
+      message: `\`${target}()\` is in \`${per.name}()\`, which ${per.kind === 'graphql' ? 'GraphQL calls for every parent object' : 'the serializer calls for every row'}: a list of N rows runs it N times.`,
+      fix: PER_ROW_FIX[per.kind === 'graphql' ? 'js' : 'python'],
+    });
+    const f = this.findings[this.findings.length - 1];
+    if (f?.ruleId === 'QD007') f.advisory = true;
   }
 
   recordShape(q: QueryCall, ctx: Ctx): void {
@@ -1397,6 +1550,8 @@ export class Analyzer {
     if (!SQL_TEXT_RE.test(txt)) return;
     // prose like "Select a user from the list" is not SQL: need uppercase keywords or SQL syntax
     if (!/^\s*(SELECT|INSERT|UPDATE|DELETE|WITH|REPLACE)\b/.test(txt) && !/(\bwhere\b|\bjoin\b|\blimit\b|order by|group by|\bvalues\b|\$\d|\?|=|\*|`|"\w+"\.)/i.test(txt)) return;
+    // text shown to people: JSX attributes, and sentences such as "Delete {contact} from this space's contacts?"
+    if (node.parent?.type === 'jsx_attribute' || /^delete\s+(?!from\b)[^(]*?\{/i.test(txt) || /^[A-Z][a-z]+\b.*[a-z]\?(\s|$)/.test(txt)) return;
     if (/^select\b/i.test(txt) && !/\bfrom\b/i.test(txt)) return;
     if (/^(update)\b/i.test(txt) && !/\bset\b/i.test(txt)) return;
     if (/^(delete)\b/i.test(txt) && !/\bfrom\b/i.test(txt)) return;
