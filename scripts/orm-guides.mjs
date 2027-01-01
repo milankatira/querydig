@@ -30,6 +30,41 @@ for (const post of allPosts) {
     fixNote: 'Use `with` in the relational query API, or a single `select` with a `leftJoin`. Without a relation defined, collect ids and query once with `inArray(users.id, ids)`.',
   },
   {
+    slug: 'supabase', name: 'Supabase', lang: 'TypeScript', langId: 'typescript', file: 'src/posts.ts', rule: 'QD002', fixWord: 'embedded select',
+    intro: 'Every supabase.from() call is an HTTP request to your project, so a query inside a loop costs more than it does with a direct database connection.',
+    badLabel: 'One request per post', bad: `import { createClient } from '@supabase/supabase-js';
+const { data: posts } = await supabase.from('posts').select('id, title, author_id').eq('published', true);
+for (const post of posts) {
+  const { data } = await supabase.from('profiles').select('name').eq('id', post.author_id).single();
+  post.author = data;
+}`,
+    why: '50 posts means 51 HTTP requests, one after the other. Each one waits for the network, so the page slows down with every post you publish.',
+    goodLabel: 'One request with an embedded select', good: `import { createClient } from '@supabase/supabase-js';
+const { data: posts } = await supabase
+  .from('posts')
+  .select('id, title, author:profiles(name)')
+  .eq('published', true);`,
+    fixNote: 'Name the related table inside `select()` and Supabase returns it with each row. This needs a foreign key between the two tables. Without one, collect the ids and make one more request with `.in(\'id\', ids)`.',
+  },
+  {
+    slug: 'kysely', name: 'Kysely', lang: 'TypeScript', langId: 'typescript', file: 'src/orders.ts', rule: 'QD002', fixWord: 'join',
+    intro: 'Kysely is a query builder, not an ORM, so it never loads relations for you. That makes a second query inside a loop an easy habit to fall into.',
+    badLabel: 'One query per order', bad: `import { Kysely } from 'kysely';
+const orders = await db.selectFrom('orders').selectAll().where('status', '=', 'paid').execute();
+for (const order of orders) {
+  order.customer = await db.selectFrom('customers').selectAll()
+    .where('id', '=', order.customer_id).executeTakeFirst();
+}`,
+    why: 'Each order runs its own query for the customer: 1,000 paid orders, 1,001 queries.',
+    goodLabel: 'One query with a join', good: `import { Kysely } from 'kysely';
+const orders = await db.selectFrom('orders')
+  .innerJoin('customers', 'customers.id', 'orders.customer_id')
+  .select(['orders.id', 'orders.total', 'customers.name as customer_name'])
+  .where('orders.status', '=', 'paid')
+  .execute();`,
+    fixNote: 'Use `innerJoin` or `leftJoin` for a single related row. For lists, the `jsonArrayFrom` helper returns nested rows in one query. You can also collect the ids and query once with `where(\'id\', \'in\', ids)`.',
+  },
+  {
     slug: 'typeorm', name: 'TypeORM', lang: 'TypeScript', langId: 'typescript', file: 'src/orders.service.ts', rule: 'QD002', fixWord: 'relations',
     intro: 'In TypeORM services, an await inside a for loop over repository results is the classic N+1. It hides well in code review.',
     badLabel: 'One query per order', bad: `const orders = await orderRepository.find({ where: { status: 'paid' } });
@@ -149,6 +184,32 @@ class PostController extends Controller {
     }
 }`,
     fixNote: 'Eager-load with `with()` (or `load()` on an existing collection). Call `Model::preventLazyLoading()` in development so any lazy load throws.',
+  },
+  {
+    slug: 'doctrine', name: 'Doctrine ORM', lang: 'PHP', langId: 'php', file: 'src/Service/OrderReport.php', rule: 'QD002', fixWord: 'fetch join',
+    intro: 'In Symfony apps, calling a Doctrine repository inside a foreach over another repository\'s results runs one query per entity.',
+    badLabel: 'One query per order', bad: `<?php
+class OrderReport {
+    public function build(EntityManagerInterface $em) {
+        $orders = $em->getRepository(Order::class)->findBy(['status' => 'paid']);
+        foreach ($orders as $order) {
+            $customer = $em->getRepository(Customer::class)->find($order->getCustomerId());
+        }
+    }
+}`,
+    why: 'find() goes to the database for every customer that isn\'t loaded yet, so the report runs more queries as orders come in.',
+    goodLabel: 'One query with a fetch join', good: `<?php
+class OrderReport {
+    public function build(EntityManagerInterface $em) {
+        $orders = $em->createQuery(
+            'SELECT o, c FROM App\\Entity\\Order o JOIN o.customer c WHERE o.status = :status'
+        )->setParameter('status', 'paid')->getResult();
+        foreach ($orders as $order) {
+            echo $order->getCustomer()->getName();
+        }
+    }
+}`,
+    fixNote: 'Join the relation and select it too: `SELECT o, c ... JOIN o.customer c`. A join without `c` in the SELECT still loads each customer separately. In a QueryBuilder, add `addSelect(\'c\')` next to the join.',
   },
   {
     slug: 'gorm', name: 'GORM', lang: 'Go', langId: 'go', file: 'repo/orders.go', rule: 'QD001', fixWord: 'Preload',

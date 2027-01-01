@@ -16,6 +16,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npx vitest run tests/pages.test.ts # needs dist/
       - run: node dist/cli.js examples/sample-app --limit 3
   live:
     runs-on: ubuntu-latest
