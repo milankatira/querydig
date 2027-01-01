@@ -3,12 +3,14 @@
 //   site/rules/<id>/            one page per rule (why, fix, before/after)
 //   site/n-plus-one/            index of ORM guides
 //   site/n-plus-one/<orm>/      "How to find N+1 queries in <ORM>"
+//   site/404.html
 //   site/sitemap.xml
 // Run with: npm run build:pages (builds dist/ first). Every "bad" ORM example below is flagged by
-// querydig and every "good" one is not; tests/pages.test.ts checks that.
+// querydig and every "good" one is not; the build fails otherwise. tests/pages.test.ts checks the output.
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ORMS } from './orm-guides.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -16,9 +18,37 @@ const site = join(root, 'site');
 const BASE = 'https://milankatira.github.io/querydig/';
 const VSCODE = 'https://marketplace.visualstudio.com/items?itemName=milanKatira.querydig';
 const GH = 'https://github.com/milankatira/querydig';
-const { RULES, analyzeSource } = await import(join(root, 'dist/index.js'));
+const { RULES, analyzeSource } = await import(pathToFileURL(join(root, 'dist/index.js')).href);
 
-const today = new Date().toISOString().slice(0, 10);
+/**
+ * The day any of these files last changed. Search engines stop trusting a sitemap whose dates all
+ * move on every deploy. Undefined without git history, and the date is then left out.
+ */
+function lastChanged(...files) {
+  try {
+    return execFileSync('git', ['log', '-1', '--format=%cs', '--', ...files], { cwd: root, encoding: 'utf8' }).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+const RULES_CHANGED = lastChanged('src/rules.ts', 'scripts/build-pages.mjs');
+const GUIDES_CHANGED = lastChanged('scripts/orm-guides.mjs', 'scripts/build-pages.mjs');
+
+/** Shortens text for a meta description, at a sentence or word end instead of mid-word. */
+function clip(text, max = 158) {
+  const s = text.replace(/`/g, '').replace(/\s+/g, ' ').trim();
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const sentence = cut.match(/^.*[^.][.!?](?=\s)/)?.[0] ?? '';
+  return sentence.length >= 90 ? sentence : `${s.slice(0, max - 1).replace(/\s+\S*$/, '').replace(/[,;:(]$/, '')}…`;
+}
+
+/** Tells search engines where a page sits: querydig > Rules > QD001. */
+const breadcrumbs = (...trail) => ({
+  '@type': 'BreadcrumbList',
+  itemListElement: [['querydig', ''], ...trail].map(([name, path], i) => ({ '@type': 'ListItem', position: i + 1, name, item: BASE + path })),
+});
+const graph = (...items) => ({ '@context': 'https://schema.org', '@graph': items });
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** Inline `code` in rule text → <code>. */
@@ -35,6 +65,7 @@ for (const o of ORMS) {
   const line = o.bad.split('\n')[hit.line - 1].trim();
   o.output = `<span class="${SEV[hit.severity] ?? 'h'}"> ${hit.severity.toUpperCase()} </span> ${esc(hit.ruleId)} ${esc(hit.title)}\n  <span class="u">${esc(o.file)}:${hit.line}:${hit.column}</span>\n  │ ${esc(line)}\n  ${esc(hit.message)}${hit.fix ? `\n  <span class="f">fix:</span> ${esc(hit.fix)}` : ''}`;
 }
+const AUTHOR = { '@type': 'Person', name: 'Milan Katira', url: 'https://milankatira.com' };
 const DB_LABEL = { any: 'Any database', mongodb: 'MongoDB', sql: 'SQL' };
 
 const CSS = `
@@ -67,10 +98,10 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:28px 0 48px;colo
 
 const LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="10" cy="6" rx="6" ry="2.5"/><path d="M4 6v8c0 1.4 2.7 2.5 6 2.5"/><path d="M16 6v3.5"/><circle cx="17" cy="16" r="3.2"/><path d="m19.4 18.4 2.1 2.1"/></svg>';
 
-function page({ path, title, description, crumbs, body, jsonld }) {
+function page({ path, title, description, crumbs, body, jsonld, notFound = false }) {
   const url = BASE + path;
   const depth = path.split('/').filter(Boolean).length;
-  const up = '../'.repeat(depth) || './';
+  const up = notFound ? BASE : '../'.repeat(depth) || './';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -78,25 +109,29 @@ function page({ path, title, description, crumbs, body, jsonld }) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
-<link rel="canonical" href="${url}">
+${notFound ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${url}">`}
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:type" content="article">
 <meta property="og:url" content="${url}">
 <meta property="og:site_name" content="querydig">
 <meta property="og:image" content="${BASE}assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="querydig: find N+1 and slow database queries before production">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#000319">
+<link rel="icon" type="image/png" href="${up}assets/icon-180.png">
 <link rel="apple-touch-icon" href="${up}assets/icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <style>${CSS.trim()}</style>
-${jsonld ? `<script type="application/ld+json">${JSON.stringify(jsonld)}</script>` : ''}
+${jsonld ? `<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, '\\u003c')}</script>` : ''}
 </head>
 <body>
 <header><div class="wrap">
   <a class="logo" href="${up}"><span>${LOGO}</span>querydig</a>
-  <nav aria-label="Primary"><a href="${up}n-plus-one/">N+1 by ORM</a><a href="${up}rules/">Rules</a><a class="opt" href="${up}playground/">Playground</a><a class="opt" href="${VSCODE}">VS Code</a><a href="${GH}">GitHub</a></nav>
+  <nav aria-label="Primary"><a href="${up}n-plus-one/">N+1 by ORM</a><a href="${up}rules/">Rules</a><a class="opt" href="${up}playground/">Playground</a><a class="opt" href="${VSCODE}">VS Code</a><a class="opt" href="${GH}">GitHub</a></nav>
 </div></header>
 <main class="wrap">
 <p class="crumbs">${crumbs}</p>
@@ -151,26 +186,30 @@ ${cta('../../', 'Find this pattern in your code')}`;
   writeFileSync(out('rules', r.id.toLowerCase()), page({
     path,
     title: `${r.id}: ${r.title} · querydig`,
-    description: `${r.title}. ${r.why}`.slice(0, 158),
+    description: clip(`${r.title}. ${r.why}`),
     crumbs: `<a href="../">Rules</a> / ${esc(r.id)}`,
     body,
-    jsonld: { '@context': 'https://schema.org', '@type': 'TechArticle', headline: `${r.id}: ${r.title}`, description: r.why, url: BASE + path, author: { '@type': 'Organization', name: 'querydig', url: BASE } },
+    jsonld: graph(
+      { '@type': 'TechArticle', headline: `${r.id}: ${r.title}`, description: r.why, url: BASE + path, author: AUTHOR },
+      breadcrumbs(['Rules', 'rules/'], [r.id, path]),
+    ),
   }));
-  urls.push([path, 0.6]);
+  urls.push([path, RULES_CHANGED]);
 }
 
 const groups = [['any', 'Any database'], ['mongodb', 'MongoDB'], ['sql', 'SQL']];
 writeFileSync(out('rules'), page({
   path: 'rules/',
-  title: `All ${RULES.length} querydig rules: N+1, unbounded reads, slow SQL and MongoDB queries`,
-  description: `Every query anti-pattern querydig detects, with why it's slow and how to fix it: N+1 queries, writes in loops, unbounded reads, leading-wildcard LIKE, OFFSET pagination and more.`,
+  title: `${RULES.length} rules for N+1 and slow SQL & MongoDB queries · querydig`,
+  description: 'Every slow query pattern querydig detects, why it is slow and how to fix it: N+1 queries, writes in loops, unbounded reads, OFFSET pagination and more.',
   crumbs: 'Rules',
+  jsonld: graph(breadcrumbs(['Rules', 'rules/'])),
   body: `<h1>${RULES.length} rules for <em>slow queries</em></h1>
 <p class="lede">Every pattern querydig flags, with why it's slow and how to fix it. Critical and high findings are the ones that take endpoints down as data grows.</p>
 ${groups.map(([db, label]) => `<h2>${label}</h2><div class="grid">${RULES.filter((r) => r.db === db).map((r) => `<a class="card" href="${r.id.toLowerCase()}/"><small>${r.id} · <span class="sev-${r.severity}" style="border:0">${r.severity}</span></small><span>${md(r.title)}</span></a>`).join('')}</div>`).join('\n')}
 ${cta('../')}`,
 }));
-urls.push(['rules/', 0.8]);
+urls.push(['rules/', RULES_CHANGED]);
 
 // ---------- ORM guides ----------
 for (const o of ORMS) {
@@ -195,35 +234,48 @@ ${cta('../../', `Find every N+1 in your ${esc(o.name)} code`)}`;
   writeFileSync(out('n-plus-one', o.slug), page({
     path,
     title: `How to find N+1 queries in ${o.name} (${o.lang}) · querydig`,
-    description: `Spot and fix N+1 queries in ${o.name}: what they look like, why they're slow, the ${o.fixWord} fix, and how to catch them automatically with querydig.`.slice(0, 158),
+    description: `Spot and fix N+1 queries in ${o.name}: what they look like, why they're slow, the ${o.fixWord} fix, and how to catch them automatically with querydig.`,
     crumbs: `<a href="../">N+1 by ORM</a> / ${esc(o.name)}`,
     body,
-    jsonld: { '@context': 'https://schema.org', '@type': 'HowTo', name: `How to find N+1 queries in ${o.name}`, description: o.intro, url: BASE + path, step: [
-      { '@type': 'HowToStep', name: 'Spot the pattern', text: o.why },
-      { '@type': 'HowToStep', name: 'Find every occurrence', text: 'Run npx querydig in the project. It lists each N+1 with its file, line and fix.' },
-      { '@type': 'HowToStep', name: 'Fix it', text: o.fixNote.replace(/`/g, '') },
-    ] },
+    jsonld: graph(
+      { '@type': 'TechArticle', headline: `How to find N+1 queries in ${o.name}`, description: o.intro, url: BASE + path, author: AUTHOR },
+      breadcrumbs(['N+1 by ORM', 'n-plus-one/'], [o.name, path]),
+    ),
   }));
-  urls.push([path, 0.8]);
+  urls.push([path, GUIDES_CHANGED]);
 }
 
 writeFileSync(out('n-plus-one'), page({
   path: 'n-plus-one/',
-  title: 'How to find N+1 queries in Prisma, Django, Rails, Laravel and more · querydig',
-  description: 'Guides to spotting and fixing N+1 queries in Prisma, Drizzle, TypeORM, Sequelize, Mongoose, Django, SQLAlchemy, Rails, Laravel, GORM and Spring Data JPA.',
+  title: 'Find N+1 queries in Prisma, Django, Rails & more · querydig',
+  description: `${ORMS.length} guides to spotting and fixing N+1 queries, with examples for Prisma, Drizzle, Supabase, Mongoose, Django, Rails, Laravel, Spring Data JPA and more.`,
   crumbs: 'N+1 by ORM',
+  jsonld: graph(breadcrumbs(['N+1 by ORM', 'n-plus-one/'])),
   body: `<h1>Find N+1 queries in <em>your ORM</em></h1>
 <p class="lede">An N+1 query runs one query for a list, then one more for every item in it. Each guide shows what it looks like in that ORM, what querydig reports, and the one-line fix.</p>
 <div class="grid">${ORMS.map((o) => `<a class="card" href="${o.slug}/"><small>${esc(o.lang)}</small><span>N+1 queries in ${esc(o.name)}</span></a>`).join('')}</div>
 ${cta('../')}`,
 }));
-urls.push(['n-plus-one/', 0.9]);
+urls.push(['n-plus-one/', GUIDES_CHANGED]);
+
+// ---------- 404 ----------
+// GitHub Pages serves this for any missing address, at any depth, so its links must be absolute.
+writeFileSync(join(site, '404.html'), page({
+  path: '',
+  title: 'Page not found · querydig',
+  description: 'This page does not exist.',
+  crumbs: '404',
+  notFound: true,
+  body: `<h1>Page not found</h1>
+<p class="lede">The link may be old, or have a typo in it. Try one of these instead.</p>
+<div class="grid"><a class="card" href="${BASE}"><span>Home</span></a><a class="card" href="${BASE}n-plus-one/"><span>N+1 queries by ORM</span></a><a class="card" href="${BASE}rules/"><span>All ${RULES.length} rules</span></a><a class="card" href="${BASE}playground/"><span>Playground</span></a></div>`,
+}));
 
 // ---------- sitemap ----------
-const all = [['', 1.0], ['playground/', 0.9], ...urls];
+const all = [['', lastChanged('site/index.html')], ['playground/', lastChanged('site/playground/index.html')], ...urls];
 writeFileSync(join(site, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${all.map(([p, pr]) => `  <url>\n    <loc>${BASE}${p}</loc>\n    <lastmod>${today}</lastmod>\n    <priority>${pr.toFixed(1)}</priority>\n  </url>`).join('\n')}
+${all.map(([p, date]) => `  <url>\n    <loc>${BASE}${p}</loc>${date ? `\n    <lastmod>${date}</lastmod>` : ''}\n  </url>`).join('\n')}
 </urlset>
 `);
 console.log(`pages: ${RULES.length} rules, ${ORMS.length} ORM guides, ${all.length} sitemap URLs`);
