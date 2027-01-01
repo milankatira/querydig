@@ -48,7 +48,7 @@
  "url": "https://milankatira.github.io/querydig/",
  "applicationCategory": "DeveloperApplication",
  "operatingSystem": "macOS, Linux, Windows",
- "softwareVersion": "0.12.2",
+ "softwareVersion": "0.13.0",
  "license": "https://opensource.org/licenses/MIT",
  "downloadUrl": "https://www.npmjs.com/package/querydig",
  "installUrl": "https://www.npmjs.com/package/querydig",
@@ -116,7 +116,7 @@
    "name": "How noisy is it on a real codebase?",
    "acceptedAnswer": {
     "@type": "Answer",
-    "text": "Tests, specs, fixtures, migrations, seeds and benchmarks are skipped by default. Polling and batching loops, loops over collections, and array or string helpers aren't treated as queries. On Gitea (about 2,200 Go files) it reports 16 findings in under a second. To silence one, add // querydig-ignore QD001."
+    "text": "Tests, specs, fixtures, migrations, seeds, scripts and benchmarks are skipped by default. Polling and batching loops, loops over collections, and array or string helpers aren't treated as queries. On Gitea (about 2,200 Go files) it reports 16 findings in under a second. To silence one, add // querydig-ignore QD001."
    }
   },
   {
@@ -806,7 +806,7 @@ html.js .reveal.in { opacity: 1; filter: none; transform: none; }
         <div class="term-bar"><i></i><i></i><i></i><span>~/api — zsh</span></div>
 <pre class="term-body"><span class="t-prompt">❯</span> npx querydig --uri $REPLICA_URI
 
-<span class="t-b">querydig</span> <span class="t-dim">v0.12.2 — slow-query scan of ~/api</span>
+<span class="t-b">querydig</span> <span class="t-dim">v0.13.0 — slow-query scan of ~/api</span>
 <span class="t-dim">412 files in 0.31s</span>
 <span class="t-dim">live: mongodb shop · 18 collections · 64 query plans · 3 slow queries</span>
 
@@ -932,7 +932,7 @@ html.js .reveal.in { opacity: 1; filter: none; transform: none; }
       <div><b>Same</b><span>result, no schema change</span></div>
     </div>
     <div class="inline-cta reveal">
-      <p>Find these in your own repo, in about a second:</p>
+      <p>Find these in your own repo, in a few seconds:</p>
       <button class="cmd" type="button" data-copy="npx querydig" aria-label="Copy command: npx querydig">
         <span><span class="dollar">$ </span>npx querydig</span>
         <span class="copy" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></span>
@@ -1358,7 +1358,7 @@ codex mcp add querydig -- npx -y querydig mcp
       <details><summary>How do I find N+1 queries in Prisma or Drizzle?</summary><p>Run <code>npx querydig</code> in your project. It flags <code>findUnique</code>, <code>findMany</code>, <code>db.select()</code> and <code>db.query</code> calls inside loops, <code>.map()</code> and <code>Promise.all</code>, and suggests the batched rewrite with <code>include</code>, <code>with</code> or an <code>in</code> filter. Add the GitHub Action or the ESLint plugin to catch new ones in pull requests and in your editor.</p></details>
       <details><summary>How do I find N+1 queries in Django or Rails?</summary><p>Run <code>npx querydig</code>. It reports querysets and relations used inside loops, such as <code>book.author.name</code> without <code>select_related</code> in Django or without <code>includes</code> in Rails, before code review. It works alongside runtime tools like Bullet or Rails <code>strict_loading</code>, and needs no running app.</p></details>
       <details><summary>Which languages and libraries are supported?</summary><p>JavaScript and TypeScript (Prisma, Drizzle, Kysely, Supabase, TypeORM, Sequelize, Mongoose, the MongoDB driver, pg, mysql2, knex raw), Python (PyMongo, Motor, Django ORM, SQLAlchemy, DB-API cursors) Go (mongo-go-driver, GORM, xorm, <code>database/sql</code>), Java (Spring Data JPA/MongoDB, Hibernate, JDBC, jOOQ), Ruby (ActiveRecord, Mongoid, Sequel) and PHP (Laravel Eloquent, Doctrine, PDO, mysqli). Raw SQL strings are checked in every language.</p></details>
-      <details><summary>How noisy is it on a real codebase?</summary><p>Tests, specs, fixtures, migrations, seeds and benchmarks are skipped by default. Polling and batching loops, loops over collections, and array or string helpers aren't treated as queries. On Gitea (about 2,200 Go files) it reports 16 findings in under a second. To silence one, add <code>// querydig-ignore QD001</code>.</p></details>
+      <details><summary>How noisy is it on a real codebase?</summary><p>Tests, specs, fixtures, migrations, seeds, scripts and benchmarks are skipped by default. Polling and batching loops, loops over collections, and array or string helpers aren't treated as queries. On Gitea (about 2,200 Go files) it reports 16 findings in under a second. To silence one, add <code>// querydig-ignore QD001</code>.</p></details>
       <details><summary>Can it fix issues automatically?</summary><p>Partly, and only where it's safe. <code>npx querydig --fix</code> adds <code>.lean()</code> to read-only Mongoose queries, turns <code>count() &gt; 0</code> existence checks into <code>exists()</code> (Django, Rails, Laravel, Spring Data) or a limited count (MongoDB), and switches whole-table loops to <code>find_each</code> / <code>lazy()</code> in Rails and Laravel (preview with <code>--dry-run</code>). With <code>--uri</code>, <code>--emit-indexes</code> writes every missing index to one script for you to review and run. N+1 rewrites and limits change behaviour, so those stay as suggested fixes.</p></details>
       <details><summary>Can my AI assistant use it?</summary><p>Yes. <code>querydig mcp</code> starts an MCP server for Claude Code, Codex, Cursor, VS Code (Copilot), Windsurf, Claude Desktop, Gemini CLI, Zed and any other MCP client. In Claude Code it is one command: <code>claude mcp add querydig -- npx -y querydig mcp</code>. The assistant can scan, read the code around a finding, check a rewrite before writing it, apply safe fixes and rescan to verify. It runs locally and needs no API key. See <a href="#mcp">AI assistants</a>.</p></details>
       <details><summary>Is there a VS Code extension?</summary><p>Yes. <a href="https://marketplace.visualstudio.com/items?itemName=milanKatira.querydig" target="_blank" rel="noopener">querydig for VS Code</a> shows findings inline as you type in JS/TS, Python, Go, Java, Ruby and PHP, with quick fixes, "ignore on this line", a workspace scan and your query health grade in the status bar. It runs inside the editor, with no account, network or database. Install it from the Marketplace or with <code>code --install-extension milanKatira.querydig</code>.</p></details>

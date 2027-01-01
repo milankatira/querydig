@@ -148,7 +148,7 @@ function cta(up, heading = 'Find these in your code') {
 <h2>${heading}</h2>
 <p>querydig reads your source code, no database or running app needed, and lists every N+1 and slow query with the reason and the fix.</p>
 <ul>
-<li><strong>Terminal:</strong> <code>npx querydig</code> in your repo. About a second for 2,000 files.</li>
+<li><strong>Terminal:</strong> <code>npx querydig</code> in your repo. About 3 to 4 seconds for 2,000 files.</li>
 <li><strong>Editor:</strong> the <a href="${VSCODE}">VS Code extension</a> underlines them as you type.</li>
 <li><strong>Pull requests:</strong> the <a href="${GH}#github-action">GitHub Action</a> comments on new ones.</li>
 <li><strong>Browser:</strong> paste a snippet into the <a href="${up}playground/">playground</a>. Nothing is uploaded.</li>
