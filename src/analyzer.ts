@@ -186,6 +186,8 @@ const DEFAULT_TEST_LOOP_BREAKERS = new Set(['while_statement', 'do_statement']);
 
 const IGNORE_RE = /querydig-ignore(?!-file)(?:[\s:]+((?:[A-Z]{2}\d{3}[\s,]*)+))?/;
 const BRANCHES = new Set(['if_statement', 'ternary_expression', 'binary_expression', 'switch_case', 'switch_default', 'catch_clause', 'statement_block']);
+/** Members of a list: `chunk.map(...)` uses the batch as a whole, `batch.id` means it is one record. */
+const LIST_MEMBERS = '(?:map|flatMap|filter|forEach|reduce|some|every|find|includes|indexOf|length|slice|join|at|keys|values|entries|sort|concat|size|stream|isEmpty|toArray|get|add|addAll|append|extend|index|count|all|pluck|toList|first|last)';
 const BATCH_RE = /batch|chunk|(^|[^a-z])pages?\b|attempt|retries/i;
 
 export interface ChainLink { name: string; args: string; node: TSNode }
@@ -395,6 +397,36 @@ export class Analyzer {
     return !/attempt|retr(y|ies)|tries|backoff/i.test(header) && !BATCH_RE.test(header) && /\+\+|--|[+-]=\s*1$/.test(step);
   }
 
+  /**
+   * Loops that already hand out a batch per iteration (`for (const chunk of chunkArray(ids, 500))`,
+   * `i += BATCH_SIZE`, `range(0, n, 500)`) or retry: one query per batch is the fix, not the problem.
+   * Looping over the rows *of* a batch is still a per-item loop, and so is a loop over records that
+   * happen to be called batches (`batch.id`).
+   */
+  private isBatchLoop(node: TSNode, iterable: TSNode | null, vars?: TSNode | null): boolean {
+    if (iterable) {
+      const text = iterable.text.slice(0, 300);
+      const range = /^range\(([\s\S]*)\)$/.exec(text);
+      if (range && iterable.type === 'call') {
+        const step = this.argNodes(iterable)[2]?.text;
+        return !!step && !/^-?1$/.test(step);
+      }
+      const names = this.identsOf(vars);
+      const name = names.length === 1 ? names[0] : undefined;
+      const callee = /^(?:await\s+)?([\w$.]+)\s*(?:<[^(]*>)?\(/.exec(text)?.[1]?.split('.').pop() ?? '';
+      const plural = /(batches|chunks)$/i.test(this.path(iterable));
+      if (!/^_?(chunk|batched)|(chunk|chunks|batches|batched)$|^(to|into|split|get|make|create)\w*(chunk|batch)|into(chunks|batches)/i.test(callee) && !plural) return false;
+      if (!name) return names.length === 0 && !plural;
+      const prop = new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\??\\.(?!${LIST_MEMBERS}\\b)\\w`);
+      return !prop.test(this.src.slice(iterable.endIndex, node.endIndex));
+    }
+    if (node.type !== 'for_statement') return false;
+    const body = node.childForFieldName('body') ?? node.namedChildren.find((c) => c.type === 'block');
+    const header = this.src.slice(node.startIndex, body?.startIndex ?? node.endIndex);
+    if (/\+=\s*(?:[A-Za-z_$][\w$.]*|\d{2,})/.test(header)) return true;
+    return /\b\w*(attempt|retry|retries|tries)\w*\s*(:?=|<)/i.test(header) || /\b(batch|chunk)\w*\s*(\+\+|<)/i.test(header);
+  }
+
   identsOf(node: TSNode | null | undefined): string[] {
     if (!node) return [];
     const out: string[] = [];
@@ -416,8 +448,9 @@ export class Analyzer {
       : undefined);
     const over = ctx.over || forceOver || (iterable ? this.isOverResults(iterable) : false);
     const item = !!this.calls && this.isItemLoop(node, iterable, vars);
+    const batch = this.isBatchLoop(node, iterable, vars);
     return {
-      depth: ctx.depth + 1, over, loopLine: node.startPosition.row + 1, overVar: over ? (overVar ?? ctx.overVar) : ctx.overVar,
+      depth: ctx.depth + (batch ? 0 : 1), over, loopLine: batch ? ctx.loopLine : node.startPosition.row + 1, overVar: over ? (overVar ?? ctx.overVar) : ctx.overVar,
       loopVars: [...(ctx.loopVars ?? []), ...this.identsOf(vars)],
       iterName: iterable ? (this.path(iterable) || ctx.iterName) : ctx.iterName,
       itemLoops: (ctx.itemLoops ?? 0) + (item ? 1 : 0), itemLoopLine: item ? node.startPosition.row + 1 : ctx.itemLoopLine,
@@ -1278,7 +1311,9 @@ export class Analyzer {
     else if (q.orm === 'gorm') unbounded = q.chain.length === 0 && /^[a-z]\w*$/.test(q.receiver) && q.args.length <= 1;
     else if (this.isJs && ['findMany', 'findAll', 'find', 'findBy', 'findAndCount', 'getMany'].includes(q.method)) {
       const arg = q.args[0];
-      const argHasFilter = arg && !this.isEmptyFilter(arg) && /\b(where|take|limit|skip|first|last|cursor|id)\b|^\{\s*\w+\s*:/.test(arg.text);
+      // `find(tenantId, …)`, `find(options)` and `{ ...query }` may well filter: only report what is certain
+      const unknown = arg && !this.isEmptyFilter(arg) && (arg.type !== 'object' || arg.namedChildren.some((c) => c.type === 'spread_element' || (c.type === 'shorthand_property_identifier' && !/^(select|include|omit|order|orderBy|relations|attributes|with|columns|distinct|transaction|withDeleted|lock|cache)$/.test(c.text)) || c.text.startsWith('$')));
+      const argHasFilter = unknown || arg && !this.isEmptyFilter(arg) && /\b(where|take|limit|skip|first|last|cursor|id)\b|^\{\s*\w+\s*:/.test(arg.text);
       unbounded = !argHasFilter && !hasWhere && !hasLimit && (q.method !== 'getMany');
     }
     if (!unbounded) return;

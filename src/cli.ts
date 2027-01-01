@@ -41,7 +41,7 @@ program
   .option('--update-baseline [file]', 'write all current findings to a baseline file and exit 0')
   .option('--diff <ref>', 'only scan files changed since a git ref (e.g. origin/main)')
   .option('--files <files...>', 'only scan these files (paths relative to the current directory)')
-  .option('--include-tests', 'also scan tests, fixtures, migrations and seeds', false)
+  .option('--include-tests', 'also scan tests, fixtures, migrations, seeds and scripts', false)
   .option('--ignore <globs...>', 'extra glob patterns to ignore')
   .option('--rules <list>', 'only report these rule ids (comma separated)')
   .option('--disable <list>', 'disable these rule ids (comma separated)')
@@ -158,13 +158,13 @@ program
       case 'sarif': text = renderSarif(summary); break;
       case 'md': text = renderMarkdown(summary); break;
       case 'html': text = renderHtml(summary); break;
-      default: text = renderTerminal(summary, { limit: Number(o.limit) || Infinity, verbose: o.verbose });
+      default: text = renderTerminal(summary, { limit: Number(o.limit) || Infinity, verbose: o.verbose, partial: !!(o.diff || o.files) });
     }
     const outFile = o.output ?? (o.format === 'html' ? 'querydig-report.html' : undefined);
     if (outFile) {
       writeFileSync(resolve(outFile), text);
       if (o.format === 'html' || o.format === 'terminal') {
-        console.log(renderTerminal(summary, { limit: 0 === Number(o.limit) ? Infinity : 5 }).trimEnd());
+        console.log(renderTerminal(summary, { limit: 0 === Number(o.limit) ? Infinity : 5, partial: !!(o.diff || o.files) }).trimEnd());
       }
       console.error(pc.green(`report written to ${resolve(outFile)}`));
     } else {
@@ -186,7 +186,7 @@ program
   .description('Print a README badge with your query health grade (or write it with --write)')
   .argument('[path]', 'project root', '.')
   .option('--write [file]', 'insert or update the badge in a README (default README.md)')
-  .option('--include-tests', 'also scan tests, fixtures, migrations and seeds', false)
+  .option('--include-tests', 'also scan tests, fixtures, migrations, seeds and scripts', false)
   .option('-c, --config <file>', 'path to a config file')
   .action(async (path: string, o) => {
     const root = resolve(path);
@@ -199,6 +199,10 @@ program
       root, ignore: cfg.ignore ?? [], include: cfg.include, includeTests: o.includeTests || cfg.includeTests,
       rules: cfg.rules, minSeverity: cfg.minSeverity,
     });
+    if (!summary.filesScanned) {
+      console.error(pc.red(`querydig: no supported source files found in ${root}, so there is no grade to show.`));
+      process.exit(2);
+    }
     const md = badgeMarkdown(summary);
     if (o.write === undefined) {
       console.log(md);

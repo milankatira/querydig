@@ -59,7 +59,8 @@ describe('Java — N+1 (Spring Data / JPA / Hibernate / JDBC)', () => {
     expect(await ids(m('users.forEach(u -> em.persist(u));'))).toContain('QD003');
     expect(await ids(m('for (User u : users) { session.saveOrUpdate(u); }', 'import org.hibernate.Session;\n'))).toContain('QD003');
     expect(await ids(m('for (User u : users) { jdbcTemplate.update("UPDATE users SET a = 1 WHERE id = ?", u.getId()); }'))).toContain('QD003');
-    const batch = await run(m('for (List<User> chunk : chunks) { userRepository.saveAll(chunk); }'));
+    expect(await ids(m('for (List<User> chunk : chunks) { userRepository.saveAll(chunk); }'))).not.toContain('QD003'); // one bulk write per chunk is the fix
+    const batch = await run(m('for (Team t : teams) { userRepository.saveAll(t.getUsers()); }'));
     expect(batch.find((x) => x.ruleId === 'QD003')?.severity).toBe('medium');
   });
 

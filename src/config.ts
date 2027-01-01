@@ -23,6 +23,9 @@ export const DEFAULT_IGNORE = [
 export const TEST_IGNORE = [
   '**/*.test.*', '**/*.spec.*', '**/*_test.go', '**/*Test.java', '**/*Tests.java', '**/*IT.java', '**/*_spec.rb', '**/*_test.rb', '**/*Test.php', '**/db/migrate/**', '**/test_*.py', '**/*_test.py', '**/tests/**', '**/test/**',
   '**/__tests__/**', '**/__mocks__/**', '**/spec/**', '**/specs/**', '**/benchmark/**', '**/benchmarks/**', '**/bench/**', '**/e2e/**', '**/fixtures/**', '**/migrations/**', '**/migration/**', '**/*migration*/**', '**/alembic/**', '**/tests.py', '**/conftest.py', '**/testdata/**', '**/testutil/**', '**/unittest/**', '**/testing/**', '**/seed/**', '**/seeds/**', '**/seeders/**',
+  // one-off code: it runs by hand or once per deploy, not per request
+  '**/__fixtures__/**', '**/seed.*', '**/seed-*', '**/*.seed.*', '**/*-seed.*', '**/*seeder*', '**/seeding/**', '**/scripts/**',
+  '**/*-backfill-*', '**/backfill-*', '**/backfill/**', '**/backfills/**', '**/migrate-*',
 ];
 
 export function loadConfig(root: string, explicit?: string): QuerydigConfig {
