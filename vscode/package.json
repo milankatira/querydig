@@ -111,6 +111,10 @@
     "@types/vscode": "1.90.0",
     "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^4.1.1",
-    "ovsx": "^0.10.0"
+    "ignore": "^7.0.17",
+    "ovsx": "^1.5.1"
+  },
+  "overrides": {
+    "minimatch": "^11.0.8"
   }
 }
