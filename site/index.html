@@ -6,7 +6,7 @@
 <title>querydig: Find N+1 &amp; Slow Database Queries in Your Code</title>
 <meta name="description" content="Free, open-source CLI that finds N+1, unbounded and slow MongoDB and SQL queries in Prisma, Drizzle, Django, Rails, Laravel and 20+ ORMs. Run npx querydig.">
 <meta property="og:title" content="querydig: find N+1 and slow database queries before production">
-<meta property="og:description" content="N+1 queries, unbounded reads, index-hostile filters and OFFSET pagination. 34 rules, 7 languages, 25+ ORMs, one command: npx querydig.">
+<meta property="og:description" content="N+1 queries, unbounded reads, index-hostile filters and OFFSET pagination. 35 rules, 7 languages, 25+ ORMs, one command: npx querydig.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://milankatira.github.io/querydig/">
 <meta property="og:site_name" content="querydig">
@@ -1325,7 +1325,7 @@ codex mcp add querydig -- npx -y querydig mcp
   <div class="wrap">
     <div class="head">
       <span class="eyebrow reveal">Rules</span>
-      <h2 class="h2 reveal" style="--d:60ms">34 rules for N+1, slow and <span class="serif">unindexed</span> queries.</h2>
+      <h2 class="h2 reveal" style="--d:60ms">35 rules for N+1, slow and <span class="serif">unindexed</span> queries.</h2>
       <p class="lede reveal" style="--d:120ms">Live rules (LV) need <code>--uri</code>. Run <code>npx querydig explain &lt;RULE&gt;</code> for a before/after example. Change a rule's severity or switch it off in <code>querydig.config.json</code>. Each rule has <a href="rules/" style="text-decoration:underline;text-underline-offset:3px">its own page</a>, and there are guides to <a href="n-plus-one/" style="text-decoration:underline;text-underline-offset:3px">N+1 queries in each ORM</a>.</p>
     </div>
     <div class="rules-toolbar reveal">
@@ -1515,6 +1515,7 @@ codex mcp add querydig -- npx -y querydig mcp
     ['QD005', 'Database client per call', 'new PrismaClient() / MongoClient / Pool inside a handler: a new pool every request.', 'high', 'any'],
     ['QD006', 'Query in a loop, through a function call', 'The loop is in one file, the query in a helper in another. Shows the whole call path (JS/TS, Python).', 'medium', 'any'],
     ['QD007', 'Query in a method that runs once per row', 'Django REST Framework serializer methods and GraphQL field resolvers run once for every row.', 'medium', 'any'],
+    ['QD008', 'List serialized without loading its relations', 'A nested Django REST Framework serializer reads a relation that the queryset does not load.', 'medium', 'sql'],
     ['MQ001', 'Unbounded find', 'find({}) with no limit reads the whole collection.', 'high', 'mongodb'],
     ['MQ002', 'Unanchored or case-insensitive $regex', 'Only /^prefix/ regexes use an index efficiently.', 'high', 'mongodb'],
     ['MQ003', '$where / $function / mapReduce', 'Server-side JavaScript runs per document with no index.', 'high', 'mongodb'],

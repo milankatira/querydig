@@ -52,7 +52,7 @@ export function renderTerminal(s: ScanSummary, opts: { limit?: number; verbose?:
   const g = (GRADE_COLOR[s.grade] ?? pc.white)(pc.bold(`${s.grade} (${s.score}/100)`));
   out.push(`  Query health: ${g}`);
   const advisory = s.findings.filter((f) => f.advisory).length;
-  if (advisory) out.push(pc.dim(`  ${advisory} QD006/QD007 finding(s) are advisory: not in the grade or --fail-on. To count them, set "rules": { "QD006": "high" } in querydig.config.json`));
+  if (advisory) out.push(pc.dim(`  ${advisory} QD006/QD007/QD008 finding(s) are advisory: not in the grade or --fail-on. To count them, set "rules": { "QD006": "high" } in querydig.config.json`));
   const top = Object.entries(s.byRule).sort((a, b) => b[1] - a[1]).slice(0, 5);
   out.push(`  Top rules: ${top.map(([r, n]) => `${r}×${n}`).join(', ')}`);
   if (s.suppressedByBaseline) out.push(pc.dim(`  ${s.suppressedByBaseline} known issue(s) hidden by baseline`));

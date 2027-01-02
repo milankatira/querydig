@@ -83,6 +83,16 @@ export const RULES: RuleMeta[] = [
     },
   }),
 
+  r({
+    id: 'QD008', name: 'serializer-without-prefetch', title: 'List serialized without loading its relations', severity: 'medium', db: 'sql',
+    why: 'A nested serializer, or a field with source="owner.name", reads a related object. If the queryset doesn\'t load it, Django runs one more query for every row. Nothing looks wrong in the view or in the serializer alone.',
+    fix: 'Add select_related() for foreign keys and prefetch_related() for many-to-many and reverse relations to the queryset.',
+    example: {
+      bad: "class MemberSerializer(serializers.ModelSerializer):\n    user = UserSerializer(read_only=True)\n\nclass MemberViewSet(viewsets.ModelViewSet):\n    serializer_class = MemberSerializer\n    queryset = Member.objects.all()   # 1 query per member for user",
+      good: "class MemberSerializer(serializers.ModelSerializer):\n    user = UserSerializer(read_only=True)\n\nclass MemberViewSet(viewsets.ModelViewSet):\n    serializer_class = MemberSerializer\n    queryset = Member.objects.select_related('user')",
+    },
+  }),
+
   // ---------- MongoDB ----------
   r({
     id: 'MQ001', name: 'unbounded-find', title: 'Unbounded find with empty filter', severity: 'high', db: 'mongodb',

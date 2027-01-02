@@ -285,7 +285,8 @@ function perRowMethod(node: TSNode, lang: LangId): Ctx['perRow'] {
   }
   if (node.type !== 'method_definition') return undefined;
   for (let d = previousNamed(node); d?.type === 'decorator'; d = previousNamed(d)) {
-    if (/^@(ResolveField|FieldResolver)\b/.test(d.text)) return { kind: 'graphql', name };
+    // a field that doesn't read its parent belongs to a single object (site-wide counts, settings)
+    if (/^@(ResolveField|FieldResolver)\b/.test(d.text)) return /@(Parent|Root)\(/.test(node.childForFieldName('parameters')?.text ?? '') || /\bthis\.(id|\w+Id)\b/.test(node.childForFieldName('body')?.text ?? '') ? { kind: 'graphql', name } : undefined;
   }
   return undefined;
 }
@@ -331,7 +332,7 @@ export class Analyzer {
   }
 
   run(root: TSNode): Finding[] {
-    this.calls?.collectModule(root);
+    this.calls?.collectModule(root, (rule, line) => this.isSuppressed(rule, line));
     this.visit(root, { depth: 0, over: false });
     this.plugin?.finish?.(root, this);
     // a relation that is itself queried (`u.orders.where(...)`) is already reported by QD001-QD003
@@ -417,7 +418,7 @@ export class Analyzer {
     this.calls!.addCall({ ...ref, line });
     const perRow = !!ctx.perRow && !ctx.itemLoops;
     if ((!ctx.itemLoops && !perRow) || (!ref.cls && ctx.loopVars?.includes(ref.ns ?? ref.name))) return;
-    if (!perRow && this.endsLoop(node, ctx)) return;
+    if (!perRow && (this.endsLoop(node, ctx) || this.onlyOnce(node, ctx))) return;
     const endRow = Math.min(node.endPosition.row, node.startPosition.row + 2);
     this.calls!.graph.loopCalls.push({
       ...ref, line, ...(perRow ? { perRow } : {}), ...(this.takesBatch(node) ? { batch: true } : {}), column: node.startPosition.column + 1, conditional: false, loopLine: ctx.itemLoopLine ?? line, over, within: this.calls!.owner?.name,
@@ -451,6 +452,37 @@ export class Analyzer {
       }
     }
     return false;
+  }
+
+  /** `if (page === 1) await save()`: one value of the loop variable, so it runs once. */
+  private onlyOnce(node: TSNode, ctx: Ctx): boolean {
+    if (ctx.depth > 1) return false;
+    for (let n = node, i = 0; n.parent && i < 40; n = n.parent, i++) {
+      const p = n.parent;
+      if (this.spec.loops.includes(p.type) || this.spec.functions.includes(p.type)) return false;
+      if (p.type !== 'if_statement' || !same(p.childForFieldName('consequence'), n)) continue;
+      const m = /^\(?\s*(\w+)\s*={2,3}\s*\d+\s*\)?$/.exec(p.childForFieldName('condition')?.text ?? '');
+      if (m && ctx.loopVars?.includes(m[1])) return true;
+      if (m && new RegExp(`\\blet\\s+${m[1]}\\s*=\\s*\\d`).test(this.src) && new RegExp(`\\b${m[1]}(\\+\\+|\\s*\\+=\\s*1)`).test(this.src)) return true;
+    }
+    return false;
+  }
+
+  /** A Drizzle or Kysely query assigned in a function that can't await it: a subquery being put together. */
+  private onlyBuilt(q: QueryCall): boolean {
+    if (!this.isJs || (q.orm !== 'drizzle' && q.orm !== 'kysely') || this.chainHas(q, /^(all|get|run|values|execute\w*|then|findMany|findFirst)$/)) return false;
+    let n: TSNode | null = q.top.parent;
+    while (n && /^(parenthesized_expression|as_expression|ternary_expression|member_expression|call_expression)$/.test(n.type)) n = n.parent;
+    if (n?.type !== 'variable_declarator' && n?.type !== 'assignment_expression') return false;
+    for (let p = n.parent; p; p = p.parent) if (this.spec.functions.includes(p.type) || this.spec.lambdas.includes(p.type)) return !/^(export\s+)?async\b/.test(p.text.slice(0, 20));
+    return false;
+  }
+
+  /** `i < 3`, `range(3)`: a few tries or steps, not one per row. */
+  private isShortCount(node: TSNode, iterable: TSNode | null): boolean {
+    if (iterable) return /^range\(\s*[1-5]\s*\)$/.test(iterable.text.slice(0, 20));
+    if (node.type !== 'for_statement') return false;
+    return /<=?\s*[1-5]\s*;?\s*$/.test(node.childForFieldName('condition')?.text ?? '') && /\+\+/.test(node.childForFieldName('increment')?.text ?? '');
   }
 
   /** Is this loop itself repeated, by an outer loop or as part of a callback? */
@@ -554,8 +586,8 @@ export class Analyzer {
         : this.rootIdent(iterable)
       : undefined);
     const over = ctx.over || forceOver || (iterable ? this.isOverResults(iterable) : false);
-    const item = !!this.calls && this.isItemLoop(node, iterable, vars);
-    const batch = this.isBatchLoop(node, iterable, vars);
+    const item = !!this.calls && !this.isShortCount(node, iterable) && this.isItemLoop(node, iterable, vars);
+    const batch = this.isBatchLoop(node, iterable, vars) || this.isShortCount(node, iterable);
     return {
       depth: ctx.depth + (batch ? 0 : 1), over, loopLine: batch ? ctx.loopLine : node.startPosition.row + 1, overVar: over ? (overVar ?? ctx.overVar) : ctx.overVar,
       loopVars: [...(ctx.loopVars ?? []), ...this.identsOf(vars)],
@@ -783,6 +815,11 @@ export class Analyzer {
     if (this.isJs && this.isOtherClient(receiver)) return null;
     const args = this.argNodes(node);
     const first = args[0];
+    // `client.posts.byId.query({ id })`: a tRPC procedure, unlike `client.query({ text })`
+    if (this.isJs && method === 'query' && first?.type === 'object' && /(^|\.)(client|trpc|api)\.(\w+\.)*\w+$/i.test(receiver) && !this.objectKeys(first).some((k) => /^(text|sql|query|queryString|statement|TableName)$/.test(k))) return null;
+    if (this.isJs && /(^|\.)container$/.test(receiver) && /docker/i.test(this.src)) return null;
+    // `const rows = await Promise.all(...)`: an array, so `rows.find(isLeft)` is Array.find
+    if (this.isJs && method === 'find' && /^\w+$/.test(receiver) && new RegExp(`\\b${receiver}\\s*=\\s*await\\s+Promise\\.all\\(`).test(this.src)) return null;
 
     let def: OpDef | undefined;
     const id = this.spec.id;
@@ -793,7 +830,7 @@ export class Analyzer {
     } else if (id === 'python') {
       if (/(^|\.)objects(\.|\(|$)|_set$/.test(receiver) && DJANGO_OPS[method]) def = op(DJANGO_OPS[method], 'sql', 'none', 'django');
       else if (/session|\bdb\b/i.test(receiver) && SQLA_OPS[method] && !/\.objects/.test(receiver)) def = op(SQLA_OPS[method], 'sql', 'none', 'sqlalchemy');
-      else def = this.djangoRelationOp(method, receiver, args) ?? PY_OPS[method];
+      else def = this.djangoRelationOp(method, receiver, args) ?? this.querysetOp(method, receiver, args) ?? PY_OPS[method];
       if (def && method === 'find' && first && first.type === 'string') return null; // str.find / soup.find
     } else if (id === 'go') {
       if (method === 'Find') {
@@ -883,6 +920,17 @@ export class Analyzer {
     return undefined;
   }
 
+  /** `matches.filter(event=e).exists()` where `matches = Event.objects.filter(...)`: runs a query each time. */
+  private querysetOp(method: string, receiver: string, args: TSNode[]): OpDef | undefined {
+    if (!/^(exists|count|first|last|get|aggregate|delete|update)$/.test(method)) return undefined;
+    const m = /^([a-z_]\w*)((?:\.(?:filter|exclude|order_by|distinct|annotate|select_related)\(\))*)$/.exec(receiver);
+    if (!m || !/\.objects\b/.test(this.src)) return undefined;
+    if (/^(get|update)$/.test(method) ? !args.length || !args.every((a) => a.type === 'keyword_argument') : method !== 'aggregate' && args.length) return undefined;
+    const made = [...this.src.matchAll(new RegExp(`(?:^|\\n)[ \\t]*${m[1]}\\s*=\\s*\\(?\\s*([^\\n]*)`, 'g'))].map((x) => x[1]);
+    if (!made.length || !made.every((v) => /^[\w.]+\.objects\b/.test(v) && !/\.(get|first|last|count|exists|aggregate|values|values_list)\(/.test(v))) return undefined;
+    return op(method === 'count' ? 'count' : method === 'delete' || method === 'update' ? 'write' : 'read', 'sql', 'none', 'django');
+  }
+
   /** Query-builder entry points: Drizzle `db.select()`, Kysely `db.selectFrom('t')`, Supabase `supabase.from('t')`. */
   builderOp(method: string, receiver: string, first: TSNode | undefined): OpDef | undefined {
     const recv = receiver.replace(/^this\./, '');
@@ -939,7 +987,7 @@ export class Analyzer {
 
     // ---- loops ------------------------------------------------------
     const paginating = q.chain.some((c) => /^(skip|Skip|offset|Offset)$/.test(c.name) || (/^(Limit)$/.test(c.name) && c.args.includes(',')));
-    if (ctx.depth > 0 && !paginating && !this.targetVariesPerIteration(q, ctx) && !this.endsLoop(q.node, ctx)) {
+    if (ctx.depth > 0 && !paginating && !this.targetVariesPerIteration(q, ctx) && !this.endsLoop(q.node, ctx) && !this.onlyOnce(q.node, ctx) && !this.onlyBuilt(q)) {
       const rawWrite = q.kind === 'raw' && /^\s*(insert|update|delete|replace)\b/i.test(q.args[0] ? stripQuotes(q.args[0].text) : '');
       const nested = ctx.depth >= 2 ? ` It is nested ${ctx.depth} loops deep, so the number of queries grows multiplicatively.` : '';
       if (q.kind === 'write' || q.kind === 'batchWrite' || rawWrite) {
@@ -1069,6 +1117,8 @@ export class Analyzer {
     for (const v of vars) {
       const re = new RegExp(`(^|[^\\w$.])${v.replace(/\$/g, '\\$')}\\b`);
       if (!re.test(q.receiverText)) continue;
+      // db.query[type].findMany(): another table each time
+      if (new RegExp(`\\.query\\[\\s*${v.replace(/\$/g, '\\$')}\\s*\\]`).test(q.receiverText)) return true;
       if (COLLECTIONISH.test(v) || COLLECTIONISH.test(ctx.iterName ?? '') || /subclasses|models/i.test(ctx.iterName ?? '')) return true;
       if (/^[A-Z]/.test(v) && q.receiver.split('.')[0] === v) return true;
       if (new RegExp(`(collection|Collection|model|Model|table|Table)\\([^)]*\\b${v.replace(/\$/g, '\\$')}\\b`).test(q.receiverText)) return true;
@@ -1565,6 +1615,8 @@ export class Analyzer {
     if (node.type === 'template_string') txt = txt.replace(/\$\{[^}]*\}/g, '?');
     txt = stripQuotes(txt).replace(/\s+/g, ' ').trim();
     if (!SQL_TEXT_RE.test(txt)) return;
+    // a page or component that never runs SQL is showing it as an example
+    if (this.spec.id === 'tsx' && !/\b(query|execute|sql|raw|prepare|\w*(query|execute)raw\w*)\s*(<[^>]*>\s*)?[(`]/i.test(this.src)) return;
     // prose like "Select a user from the list" is not SQL: need uppercase keywords or SQL syntax
     if (!/^\s*(SELECT|INSERT|UPDATE|DELETE|WITH|REPLACE)\b/.test(txt) && !/(\bwhere\b|\bjoin\b|\blimit\b|order by|group by|\bvalues\b|\$\d|\?|=|\*|`|"\w+"\.)/i.test(txt)) return;
     // text shown to people: JSX attributes, and sentences such as "Delete {contact} from this space's contacts?"
@@ -1582,11 +1634,15 @@ export class Analyzer {
     }
     const concatenated = !!node.parent && ['binary_expression', 'concatenated_string', 'binary_operator'].includes(node.parent.type);
 
-    if (/^select\s+(\w+\.)?\*\s+from/i.test(txt)) this.add('SQ002', node, pseudo, { message: `\`${txt.slice(0, 60)}\` selects every column.` });
+    if (/^select\s+(\w+\.)?\*\s+from\s+(?!\(|[\w".]+\s*\()/i.test(txt)) this.add('SQ002', node, pseudo, { message: `\`${txt.slice(0, 60)}\` selects every column.` });
     if (/\b(i?like)\s+['"]%/i.test(txt) || /\b(i?like)\s+(concat\(\s*)?['"]%['"]\s*(\|\||,|\+)/i.test(txt)) {
       this.add('SQ003', node, pseudo, { message: 'LIKE pattern starts with % — no index can be used.' });
     }
-    if (!concatenated && !dynamic) {
+    // `SELECT ... FROM pg_control_system()` reads a function, and a base query gets its WHERE later
+    const source = txt.replace(/\bextract\s*\([^)]*\)/gi, '').match(/\bfrom\s+([\w".]+)\s*(\()?/i);
+    const key = node.parent?.childForFieldName('key')?.text ?? node.parent?.childForFieldName('name')?.text ?? '';
+    const partial = !source || !!source[2] || /base|prefix|fragment|partial/i.test(key);
+    if (!concatenated && !dynamic && !partial) {
       if (/^(update|delete)\b/i.test(txt) && !/\bwhere\b/i.test(txt)) {
         this.add('SQ004', node, pseudo, { message: `\`${txt.slice(0, 50)}\` has no WHERE clause — touches every row.`, severity: 'high' });
       } else if (/^select\b/i.test(txt) && !/\b(where|limit|top|fetch\s+first|group\s+by|join)\b/i.test(txt) && !/^select\s+(count|sum|avg|min|max|exists)\s*\(/i.test(txt) && !/^select\s+\?/.test(txt)) {

@@ -26,6 +26,7 @@ export const TEST_IGNORE = [
   // one-off code: it runs by hand or once per deploy, not per request
   '**/__fixtures__/**', '**/seed.*', '**/seed-*', '**/*.seed.*', '**/*-seed.*', '**/*seeder*', '**/seeding/**', '**/scripts/**',
   '**/*-backfill-*', '**/backfill-*', '**/backfill/**', '**/backfills/**', '**/migrate-*', '**/upgrade-version-command/**', '**/upgrades/**',
+  '**/*Migrations/**', '**/seed-*/**', '**/testFixtures/**', '**/testcontainers/**', '**/*.eval.*', '**/storybook*/**', '**/*.stories.*',
 ];
 
 export function loadConfig(root: string, explicit?: string): QuerydigConfig {

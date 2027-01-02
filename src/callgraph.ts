@@ -1,3 +1,4 @@
+import { collectDrf, linkDrf, type SerializedList, type SerializerNode } from './drf.js';
 import { digest } from './hash.js';
 import { RULE_MAP } from './rules.js';
 import type { TSNode } from './parser.js';
@@ -45,6 +46,11 @@ export interface FileGraph {
   /** `export * from './x'` */
   stars: string[];
   loopCalls: LoopCall[];
+  /** Django REST Framework serializers, and querysets serialized as a list (QD008) */
+  serializers?: Record<string, SerializerNode>;
+  lists?: SerializedList[];
+  /** views whose get_queryset() is `self.model.objects...` */
+  modelViews?: Record<string, true>;
 }
 
 const CACHE_WRAPPER = /(^|[._])(unstable_)?(cache|cached|memo|memoize|memoized|once|dedupe|withCache|reactCache)$/i;
@@ -62,7 +68,7 @@ export class GraphBuilder {
   conditional = 0;
 
   constructor(file: string, lang: LangId, private readonly src: string) {
-    this.graph = { file, lang, fns: table(), classes: table(), instances: table(), imports: table(), exports: table(), reexports: table(), stars: [], loopCalls: [] };
+    this.graph = { file, lang, fns: table(), classes: table(), instances: table(), imports: table(), exports: table(), reexports: table(), stars: [], loopCalls: [], ...(lang === 'python' ? { serializers: table<SerializerNode>(), lists: [], modelViews: table<true>() } : {}) };
   }
 
   get python(): boolean { return this.graph.lang === 'python'; }
@@ -136,9 +142,12 @@ export class GraphBuilder {
   }
 
   /** Imports and exports, ES modules and CommonJS. */
-  collectModule(root: TSNode): void {
+  collectModule(root: TSNode, suppressed: (rule: string, line: number) => boolean): void {
     const g = this.graph;
-    if (this.python) return collectPython(root, g);
+    if (this.python) {
+      collectPython(root, g);
+      return collectDrf(root, g, this.src, (line) => suppressed('QD008', line));
+    }
     for (const n of root.namedChildren) {
       const decl = n.type === 'export_statement' ? n.childForFieldName('declaration') ?? n.childForFieldName('value') : n;
       if (decl && /^(abstract_)?class(_declaration)?$/.test(decl.type)) g.classes[decl.childForFieldName('name')?.text ?? 'default'] = jsClass(decl);
@@ -554,5 +563,5 @@ export function linkCallGraph(graphs: FileGraph[], resolve: ModuleResolver): Fin
       });
     }
   }
-  return out;
+  return [...out, ...linkDrf(graphs, symbol)];
 }
