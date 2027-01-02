@@ -820,6 +820,8 @@ export class Analyzer {
     // `client.posts.byId.query({ id })`: a tRPC procedure, unlike `client.query({ text })`
     if (this.isJs && method === 'query' && first?.type === 'object' && /(^|\.)(client|trpc|api)\.(\w+\.)*\w+$/i.test(receiver) && !this.objectKeys(first).some((k) => /^(text|sql|query|queryString|statement|TableName)$/.test(k))) return null;
     if (this.isJs && /(^|\.)container$/.test(receiver) && /docker/i.test(this.src)) return null;
+    // IndexedDB in the browser
+    if (this.isJs && /(^|\.)(objectStore|idbStore)(\(\))?$/i.test(receiver)) return null;
     // `const rows = await Promise.all(...)`: an array, so `rows.find(isLeft)` is Array.find
     if (this.isJs && method === 'find' && /^\w+$/.test(receiver) && new RegExp(`\\b${receiver}\\s*=\\s*await\\s+Promise\\.all\\(`).test(this.src)) return null;
 

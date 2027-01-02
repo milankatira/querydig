@@ -11,9 +11,28 @@ import type { Finding } from './types.js';
  */
 
 export type OrmId = 'django' | 'sqlalchemy';
-export interface ModelNode { bases: string[]; rels: Record<string, OrmId>; many?: string[]; /** class of `objects` */ manager?: string; /** properties and methods, with the attributes of `self` they always read */ via?: Record<string, string[]> }
-/** `row.attr` in a loop over rows of `model`, with the relations the query loads. */
-export interface RelationRead { model: string; orm: OrmId; attr: string; row: string; line: number; column: number; loopLine: number; snippet: string; loaded: string[]; /** the row is passed to this function: `notify(row)` */ to?: { fn: string; at: number | string } }
+export interface ModelNode {
+  bases: string[];
+  rels: Record<string, OrmId>;
+  /** model a relation points to, and the name of the way back (`related_name`) */
+  to?: Record<string, { model: string; back?: string }>;
+  many?: string[];
+  /** classes of `objects` and other managers */
+  managers?: string[];
+  /** properties and methods, with the attributes of `self` they always read */
+  via?: Record<string, string[]>;
+}
+/**
+ * Rows of a query. `model` is a class name, or where the model comes from when only other files know it:
+ * `@self:Manager` (self.filter() in a manager), `@rel:name` (project.issues.all()), `@fn:name` (a function that returns rows).
+ */
+export interface Rows { model: string; orm: OrmId; loaded: string[]; /** related rows read with a plain .all(), which a prefetch fills */ cached?: boolean }
+/** `row.a.b` in a loop over rows, or `notify(row)`. */
+export interface RelationRead { rows: Rows; path: string[]; row: string; line: number; column: number; loopLine: number; snippet: string; to?: { fn: string; at: number | string } }
+/** `update_all(rows)`: the function may loop over them. */
+export interface RowsPassed { rows: Rows; fn: string; at: number | string; line: number; column: number; snippet: string }
+/** What a module-level function does with its parameters and returns. */
+export interface RowFunction { params: string[]; loops: { param: string; path: string[]; line: number }[]; returns?: Rows }
 
 const DJANGO_FK = /^(?:\w+\.)*(?:\w*ForeignKey|OneToOneField)\(/;
 const SQLA_REL = /^(?:\w+\.)*relationship\(/;
@@ -50,8 +69,6 @@ const unwrap = (n: TSNode): TSNode => {
   return e;
 };
 
-interface Rows { model: string; orm: OrmId; loaded: string[] }
-
 /** The model and loaded relations of a query expression, or undefined when it isn't certain. */
 export function rowsOf(expr: TSNode, fn: TSNode | null, depth = 0): Rows | undefined {
   const e = unwrap(expr);
@@ -60,13 +77,22 @@ export function rowsOf(expr: TSNode, fn: TSNode | null, depth = 0): Rows | undef
   const text = e.text;
   const chain = chainOf(text);
 
-  const dj = /^(?:\w+\.)*?([A-Z]\w*)\.objects((?:\.\w+\(\)|\[\])*)$/.exec(chain);
-  const on = dj || /^session\b/.test(chain) ? undefined : /^([a-z_]\w*)((?:\.\w+\(\)|\[\])+)$/.exec(chain);
-  if (dj || on) {
-    const methods = [...(dj ?? on)![2].matchAll(/\.(\w+)/g)].map((m) => m[1]);
+  // X.objects..., self... in a manager, parent.children.all()..., helper(...)
+  const call = /^([a-z_]\w*)\(\)$/.exec(chain);
+  if (call && e.type === 'call' && e.childForFieldName('function')?.type === 'identifier') return { model: `@fn:${call[1]}`, orm: 'django', loaded: [] };
+  const dj = /^(?:\w+\.)*?([A-Z]\w*)\.\w*objects((?:\.\w+\(\)|\[\])*)$/.exec(chain);
+  const self = dj ? null : /^self((?:\.\w+\(\)|\[\])+)$/.exec(chain);
+  const on = dj || self || /^session\b/.test(chain) ? null : /^([a-z_]\w*)((?:\.\w+\(\)|\[\])+)$/.exec(chain);
+  const rel = dj || self || on ? null : /^(?:\w+(?:\(\))?\.)+([a-z]\w*)((?:\.(?:all|filter|exclude|order_by|select_related|prefetch_related)\(\))(?:\.\w+\(\)|\[\])*)$/.exec(chain);
+  const tail = dj?.[2] ?? self?.[1] ?? on?.[2] ?? rel?.[2];
+  if (tail !== undefined) {
+    const methods = [...tail.matchAll(/\.(\w+)/g)].map((m) => m[1]);
     if (!methods.every((m) => PLAIN_QS.test(m))) return undefined;
-    if (!dj && !fn) return undefined;
-    const from = dj ? { model: dj[1], orm: 'django' as const, loaded: [] } : variable(on![1], fn!, depth + 1);
+    let from: Rows | undefined;
+    if (dj) from = { model: dj[1], orm: 'django', loaded: [] };
+    else if (self) { const cls = classOf(e); from = cls && /(Manager|QuerySet)/.test(cls) ? { model: `@self:${cls}`, orm: 'django', loaded: [] } : undefined; }
+    else if (rel) from = /objects$/.test(rel[1]) ? undefined : { model: `@rel:${rel[1]}`, orm: 'django', loaded: [], ...(methods.every((m) => m === 'all') ? { cached: true } : {}) };
+    else from = fn ? variable(on![1], fn, depth + 1) : undefined;
     if (!from || from.orm !== 'django') return undefined;
     const loaded = eagerNames(e);
     return loaded && { ...from, loaded: [...from.loaded, ...loaded] };
@@ -86,9 +112,25 @@ export function rowsOf(expr: TSNode, fn: TSNode | null, depth = 0): Rows | undef
   }
   const models = [...source.matchAll(/\b(?:select|query)\(\s*((?:\w+\.)*[A-Z]\w*)\s*(,|\))/g)];
   if (models.length !== 1 || models[0][2] === ',' || /load_only|with_entities|defer\(|lazyload|contains_eager|options\(\s*(\*|[a-z_]\w*\s*[,)])/.test(source)) return undefined;
-  const loaded = [...source.matchAll(/\b(?:joinedload|selectinload|subqueryload|immediateload|raiseload|noload)\(\s*([\w.]+)/g)].map((m) => m[1].split('.').pop()!);
+  const loaded = [...source.matchAll(/\b(?:joinedload|selectinload|subqueryload|immediateload|raiseload|noload)\(\s*([\w.]+)\s*\)((?:\s*\.\s*(?:joinedload|selectinload|subqueryload)\(\s*[\w.]+\s*\))*)/g)]
+    .map((m) => [m[1], ...[...m[2].matchAll(/\(\s*([\w.]+)/g)].map((x) => x[1])].map((x) => x.split('.').pop()!).join('__'));
   return { model: models[0][1].split('.').pop()!, orm: 'sqlalchemy', loaded };
 }
+
+/** Prefetch("votes", queryset=Vote.objects.select_related("actor")) also loads votes__actor; a queryset we can't read may load anything. */
+function inPrefetch(call: TSNode, name: string): string[] {
+  const args = call.childForFieldName('arguments')?.namedChildren ?? [];
+  const qs = args.find((a) => a.type === 'keyword_argument' && a.childForFieldName('name')?.text === 'queryset')?.childForFieldName('value') ?? args.slice(1).find((a) => a.type !== 'keyword_argument');
+  if (!qs) return [];
+  const inner = /\.\w*objects\b/.test(qs.text) ? eagerNames(qs) : undefined;
+  return inner ? inner.map((n) => `${name}__${n}`) : [`${name}__*`];
+}
+
+const classOf = (n: TSNode): string | undefined => {
+  let p = n.parent;
+  while (p && p.type !== 'class_definition') p = p.parent;
+  return p?.childForFieldName('name')?.text;
+};
 
 /** Names in select_related()/prefetch_related(); undefined when they are chosen somewhere else. */
 function eagerNames(chain: TSNode): string[] | undefined {
@@ -103,7 +145,7 @@ function eagerNames(chain: TSNode): string[] | undefined {
         for (const a of args) {
           const s = a.type === 'string' ? a.text : a.type === 'call' && /(^|\.)Prefetch$/.test(a.childForFieldName('function')?.text ?? '') ? a.childForFieldName('arguments')?.namedChildren[0]?.text : undefined;
           if (!s || !/^["']/.test(s)) return undefined;
-          out.push(s.replace(/["']/g, '').split('__')[0]);
+          out.push(s.replace(/["']/g, ''), ...(a.type === 'call' ? inPrefetch(a, s.replace(/["']/g, '')) : []));
         }
       }
       n = f;
@@ -115,30 +157,39 @@ function eagerNames(chain: TSNode): string[] | undefined {
   return out;
 }
 
-/** Every value assigned to a name in the function; empty when it's also set in a way we can't read. */
-function assigned(name: string, fn: TSNode): TSNode[] {
-  const out: TSNode[] = [];
+/** Every value assigned to each name of a function; null when one is set in a way we can't read. */
+type Values = Map<string, TSNode[] | null>;
+let cache: { key: string; values: Values }[] = [];
+function valuesIn(fn: TSNode): Values {
+  const key = `${fn.startIndex}:${fn.endIndex}`;
+  const hit = cache.find((c) => c.key === key);
+  if (hit) return hit.values;
+  const values: Values = new Map();
+  for (const p of paramNames(fn)) values.set(p, null);
+  const unknown = (n: TSNode) => { for (const m of n.text.matchAll(/(?<![\w.])[A-Za-z_]\w*/g)) values.set(m[0], null); };
   const stack = [...(fn.childForFieldName('body')?.namedChildren ?? [])];
-  if (new RegExp(`\\b${name}\\b`).test(fn.childForFieldName('parameters')?.text ?? '')) return [];
   while (stack.length) {
     const n = stack.pop()!;
     if (n.type === 'function_definition' || n.type === 'class_definition') continue;
-    const left = n.type === 'assignment' || n.type === 'augmented_assignment' || n.type === 'for_statement' ? n.childForFieldName('left') : null;
-    if (left && new RegExp(`(^|[^\\w.])${name}($|[^\\w.(\\[])`).test(left.text)) {
-      const right = n.type === 'assignment' && left.type === 'identifier' ? n.childForFieldName('right') : null;
-      if (!right) return [];
-      out.push(right);
+    if (n.type === 'assignment' || n.type === 'augmented_assignment' || n.type === 'for_statement') {
+      const left = n.childForFieldName('left');
+      const right = n.childForFieldName('right');
+      if (left?.type === 'identifier' && n.type === 'assignment') {
+        if (right && values.get(left.text) !== null) values.set(left.text, [...(values.get(left.text) ?? []), right]);
+      } else if (left && left.type !== 'attribute' && left.type !== 'subscript') unknown(left);
     }
-    if (n.type === 'as_pattern' && n.text.endsWith(` ${name}`)) return [];
+    if (n.type === 'as_pattern' || n.type === 'named_expression') { const t = n.namedChildren[n.type === 'as_pattern' ? n.namedChildCount - 1 : 0]; if (t) unknown(t); }
     stack.push(...n.namedChildren);
   }
-  return out;
+  cache.unshift({ key, values });
+  if (cache.length > 8) cache.pop();
+  return values;
 }
+const assigned = (name: string, fn: TSNode): TSNode[] => valuesIn(fn).get(name) ?? [];
 
 function variable(name: string, fn: TSNode, depth: number): Rows | undefined {
-  const text = fn.childForFieldName('body')?.text ?? '';
-  if (new RegExp(`prefetch_related_objects\\(\\s*${name}\\b`).test(text)) return undefined;
   const values = assigned(name, fn);
+  if (!values.length || new RegExp(`prefetch_related_objects\\(\\s*${name}\\b`).test(fn.childForFieldName('body')?.text ?? '')) return undefined;
   // qs = qs.filter(...) builds on the others
   const first = values.filter((v) => !new RegExp(`^[(\\s]*${name}\\b`).test(v.text));
   const own = values.filter((v) => !first.includes(v));
@@ -147,7 +198,7 @@ function variable(name: string, fn: TSNode, depth: number): Rows | undefined {
   for (const v of first) {
     const r = rowsOf(v, fn, depth + 1);
     if (!r || (out && (out.model !== r.model || out.orm !== r.orm))) return undefined;
-    out = out ? { ...out, loaded: [...out.loaded, ...r.loaded] } : r;
+    out = out ? { ...out, loaded: [...out.loaded, ...r.loaded] } : { ...r, loaded: [...r.loaded] };
   }
   for (const v of own) {
     const methods = [...chainOf(unwrap(v).text).matchAll(/\.(\w+)/g)].map((m) => m[1]);
@@ -204,7 +255,8 @@ export function collectModels(cls: TSNode): ModelNode | undefined {
   const rels: Record<string, OrmId> = Object.create(null);
   const many: string[] = [];
   let any = false;
-  let manager: string | undefined;
+  const managers: string[] = [];
+  const to: NonNullable<ModelNode['to']> = Object.create(null);
   const via: Record<string, string[]> = Object.create(null);
   for (const s of cls.childForFieldName('body')?.namedChildren ?? []) {
     const fn = s.type === 'decorated_definition' ? s.childForFieldName('definition') : s;
@@ -220,25 +272,46 @@ export function collectModels(cls: TSNode): ModelNode | undefined {
     // organization_id = HybridCloudForeignKey(...): a number, not an object
     if (name?.type !== 'identifier' || name.text.endsWith('_id')) continue;
     const orm = DJANGO_FK.test(value) ? 'django' : SQLA_REL.test(value) && !/\blazy\s*=\s*["'](?!select["']|True)|viewonly_cache/.test(value) ? 'sqlalchemy' : undefined;
-    if (name.text === 'objects') manager = /^(?:\w+\.)*([A-Z]\w*)(?:\.from_queryset)?\(/.exec(value)?.[1];
-    if (orm) { rels[name.text] = orm; any = true; }
+    if (/objects$/.test(name.text)) {
+      const m = /^(?:\w+\.)*([A-Z]\w*)(?:\.from_queryset\(\s*(\w+)|\.as_manager)?\(?/.exec(value);
+      if (m) managers.push(m[1], ...(m[2] ? [m[2]] : []));
+    }
+    if (orm) {
+      rels[name.text] = orm;
+      any = true;
+      const target = /^[\w.]+(?:\[[^\]]*\])?\(\s*(?:to\s*=\s*)?["']?([\w.]+)/.exec(value)?.[1];
+      if (target) to[name.text] = { model: target.split('.').pop()!, ...(/related_name\s*=\s*["'](\w+)["']/.test(value) ? { back: /related_name\s*=\s*["'](\w+)["']/.exec(value)![1] } : {}) };
+    }
     if (/^(?:\w+\.)*ManyToManyField\(/.test(value)) { many.push(name.text); any = true; }
   }
   const bases = (cls.childForFieldName('superclasses')?.namedChildren ?? []).filter((c) => c.type === 'identifier' || c.type === 'attribute').map((c) => c.text);
-  return any || bases.length || manager ? { bases, rels, ...(Object.keys(via).length ? { via } : {}), ...(manager ? { manager } : {}), ...(many.length ? { many } : {}) } : undefined;
+  return any || bases.length || managers.length ? { bases, rels, ...(Object.keys(to).length ? { to } : {}), ...(Object.keys(via).length ? { via } : {}), ...(managers.length ? { managers } : {}), ...(many.length ? { many } : {}) } : undefined;
 }
 
 /** `row.attr` reads in loops and comprehensions over rows of a known model. */
 export function collectRelationReads(root: TSNode, g: FileGraph, src: string, suppressed: (line: number) => boolean): void {
+  cache = [];
+  const lines = src.split('\n');
+  const snippet = (line: number) => lines[line - 1].trim().slice(0, 160);
   const stack = [root];
   while (stack.length) {
     const n = stack.pop()!;
     stack.push(...n.namedChildren);
-    if (n.type === 'function_definition' && (n.parent?.type === 'module' || n.parent?.parent?.type === 'module')) {
+    if (n.type === 'function_definition' && isTopLevel(n)) {
+      const returns = /objects|session|\.(all|filter)\(/.test(n.text) ? returnedRows(n) : undefined;
+      if (returns) rowFunction(g, n).returns = returns;
       const params = paramNames(n);
       const reads: Record<string, string[]> = Object.create(null);
       for (const p of params) { const r = p ? certainReads(n, p) : []; if (r.length) reads[p] = r; }
       if (Object.keys(reads).length) g.paramReads![n.childForFieldName('name')!.text] = { params, reads };
+    }
+    // a helper that returns Prefetch("votes", queryset=...)
+    if (n.type === 'call' && /(^|\.)Prefetch$/.test(n.childForFieldName('function')?.text ?? '')) {
+      const name = /^\(\s*["']([a-z_]\w*)["']/.exec(n.childForFieldName('arguments')?.text ?? '')?.[1];
+      if (name) g.eager!.push(`${name}__*`);
+    }
+    if (n.type === 'call' && /^(select|prefetch)_related$/.test(n.childForFieldName('function')?.childForFieldName('attribute')?.text ?? '')) {
+      for (const m of (n.childForFieldName('arguments')?.text ?? '').matchAll(/(Prefetch\(\s*)?["']([a-z_]\w*)["']/g)) g.eager!.push(m[1] ? `${m[2]}__*` : m[2]);
     }
     if (n.type === 'function_definition' && LOADS.test(src)) {
       const name = n.childForFieldName('name')!.text;
@@ -269,19 +342,31 @@ export function collectRelationReads(root: TSNode, g: FileGraph, src: string, su
       continue;
     }
     const clause = n.type === 'for_statement' || n.type === 'for_in_clause' ? n : null;
-    if (!clause || !/objects|session/.test(src)) continue;
+    if (n.type === 'call' && n.childForFieldName('function')?.type === 'identifier' && !/^(list|sorted|tuple|set|len|str|print|isinstance|enumerate|zip|bool|next|iter|any|all|sum|max|min|reversed)$/.test(n.childForFieldName('function')!.text) && !/^[A-Z]/.test(n.childForFieldName('function')!.text)) {
+      (n.childForFieldName('arguments')?.namedChildren ?? []).forEach((a, i) => {
+        const value = a.type === 'keyword_argument' ? a.childForFieldName('value')! : a;
+        if (value.type !== 'identifier' && value.type !== 'call') return;
+        const rows = rowsOf(value, functionOf(n));
+        const line = n.startPosition.row + 1;
+        if (rows && !rows.model.startsWith('@fn:') && !suppressed(line)) g.passed!.push({ rows, fn: n.childForFieldName('function')!.text, at: a.type === 'keyword_argument' ? a.childForFieldName('name')!.text : i, line, column: n.startPosition.column + 1, snippet: snippet(line) });
+      });
+    }
+    if (!clause) continue;
     const right = clause.childForFieldName('right');
     let left = clause.childForFieldName('left');
     if (!right || !left) continue;
     if (/^enumerate\(/.test(right.text) && left.namedChildren.length === 2) left = left.namedChildren[1];
     if (left.type !== 'identifier') continue;
-    const rows = rowsOf(right, functionOf(n));
-    if (!rows) continue;
+    const fn = functionOf(n);
+    const rows = rowsOf(right, fn);
+    // for x in param: what it reads depends on the rows the caller passes
+    const param = !rows && right.type === 'identifier' && fn && isTopLevel(fn) && paramNames(fn).includes(right.text) ? right.text : undefined;
+    if (!rows && !param) continue;
     const row = left.text;
     const scope = n.type === 'for_statement' ? n.childForFieldName('body') : n.parent;
     if (!scope) continue;
     const loopLine = (n.type === 'for_statement' ? n : scope).startPosition.row + 1;
-    const reads = new Map<string, TSNode>();
+    const reads = new Map<string, { path: string[]; at: TSNode }>();
     const written = new Set<string>();
     const passed: { fn: string; at: number | string; node: TSNode }[] = [];
     const inner = [scope];
@@ -304,27 +389,61 @@ export function collectRelationReads(root: TSNode, g: FileGraph, src: string, su
           if (value.type === 'identifier' && value.text === row) passed.push({ fn: x.childForFieldName('function')!.text, at: a.type === 'keyword_argument' ? a.childForFieldName('name')!.text : i, node: x });
         });
       }
-      if (x.type === 'attribute' && x.childForFieldName('object')?.type === 'identifier' && x.childForFieldName('object')!.text === row) {
-        const attr = x.childForFieldName('attribute')!.text;
-        // .pk and .id are on the row already in Django's foreign keys only as row.rel_id, so they query too
-        const at = reads.get(attr);
-        if (!at || x.startIndex < at.startIndex) reads.set(attr, x);
-        continue;
+      if (x.type === 'attribute') {
+        // row.project.organization: the whole path
+        const path: string[] = [];
+        let o: TSNode | null = x;
+        while (o?.type === 'attribute') { path.unshift(o.childForFieldName('attribute')!.text); o = o.childForFieldName('object'); }
+        if (o?.type === 'identifier' && o.text === row) {
+          const key = path.slice(0, 4).join('.');
+          const at = reads.get(key)?.at;
+          if (!at || x.startIndex < at.startIndex) reads.set(key, { path: path.slice(0, 4), at: x });
+          continue;
+        }
       }
       inner.push(...x.namedChildren);
     }
     if (written.has('*')) continue;
-    for (const p of passed) {
-      const line = p.node.startPosition.row + 1;
-      if (written.size || suppressed(line)) continue;
-      g.reads!.push({ model: rows.model, orm: rows.orm, attr: '', row, line, column: p.node.startPosition.column + 1, loopLine, snippet: src.split('\n', line)[line - 1].trim().slice(0, 160), loaded: rows.loaded, to: { fn: p.fn, at: p.at } });
+    if (!rows) {
+      const f = rowFunction(g, fn!);
+      for (const r of reads.values()) if (!written.has(r.path[0])) f.loops.push({ param: param!, path: r.path, line: r.at.startPosition.row + 1 });
+      continue;
     }
-    for (const [attr, at] of reads) {
+    const push = (at: TSNode, rest: Pick<RelationRead, 'path' | 'to'>) => {
       const line = at.startPosition.row + 1;
-      if (written.has(attr) || rows.loaded.includes(attr) || suppressed(line)) continue;
-      g.reads!.push({ model: rows.model, orm: rows.orm, attr, row, line, column: at.startPosition.column + 1, loopLine, snippet: src.split('\n', line)[line - 1].trim().slice(0, 160), loaded: rows.loaded });
-    }
+      if (!suppressed(line)) g.reads!.push({ rows, row, line, column: at.startPosition.column + 1, loopLine, snippet: snippet(line), ...rest });
+    };
+    if (!written.size) for (const p of passed) push(p.node, { path: [], to: { fn: p.fn, at: p.at } });
+    for (const r of reads.values()) if (!written.has(r.path[0])) push(r.at, { path: r.path });
   }
+  cache = [];
+}
+
+const isTopLevel = (fn: TSNode) => fn.parent?.type === 'module' || fn.parent?.parent?.type === 'module';
+
+function rowFunction(g: FileGraph, fn: TSNode): RowFunction {
+  return (g.rowFns![fn.childForFieldName('name')!.text] ??= { params: paramNames(fn), loops: [] });
+}
+
+/** The rows a function returns, when every `return` gives rows of the same query. */
+function returnedRows(fn: TSNode): Rows | undefined {
+  let out: Rows | undefined;
+  const stack = [fn.childForFieldName('body')!];
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (/^(function_definition|class_definition|lambda)$/.test(n.type)) continue;
+    if (n.type === 'yield') return undefined;
+    if (n.type === 'return_statement') {
+      const v = n.namedChildren[0];
+      if (!v || /^(\[\]|None|\{\}|\(\)|[\w.]+\.none\(\))$/.test(v.text)) continue;
+      const r = rowsOf(v, fn);
+      if (!r || r.model.startsWith('@fn:') || (out && (out.model !== r.model || out.orm !== r.orm))) return undefined;
+      out = out ? { ...out, loaded: [...out.loaded, ...r.loaded] } : r;
+      continue;
+    }
+    stack.push(...n.namedChildren);
+  }
+  return out;
 }
 
 type Sym = { g: FileGraph; local: string };
@@ -367,12 +486,12 @@ export function managerLoads(symbol: Lookup, g: FileGraph, model: string, depth 
   const at = symbol(g, model.split('.').pop()!);
   const m = at?.g.models?.[at.local];
   if (!at || !m || depth > 4) return false;
-  if (m.manager) {
+  if (m.managers) {
     const loads = (from: FileGraph, name: string, d: number): boolean => {
       const c = symbol(from, name);
       return !!c && d < 4 && (!!c.g.managers?.[c.local] || (c.g.classes[c.local]?.bases ?? []).some((b) => b !== c.local && loads(c.g, b, d + 1)));
     };
-    return loads(at.g, m.manager, 0);
+    return m.managers.some((x) => loads(at.g, x, 0));
   }
   return m.bases.some((b) => b.split('.').pop() !== at.local && managerLoads(symbol, at.g, b, depth + 1));
 }
@@ -399,34 +518,121 @@ export function unsupportedGuess(graphs: FileGraph[]): (f: Finding) => boolean {
   };
 }
 
-export function linkRelations(graphs: FileGraph[], symbol: Lookup): Finding[] {
+/** Finds a model by name from a file, or anywhere in the project when only one class has that name. */
+function modelLookup(graphs: FileGraph[], symbol: Lookup): Lookup {
+  const byName = new Map<string, Sym | null>();
+  for (const g of graphs) for (const [name, m] of Object.entries(g.models ?? {})) if (Object.keys(m.rels).length || m.managers) byName.set(name, byName.has(name) ? null : { g, local: name });
+  return (g, name) => symbol(g, name) ?? byName.get(name) ?? undefined;
+}
+
+export function linkRelations(graphs: FileGraph[], plain: Lookup): Finding[] {
   const rule = RULE_MAP.get('QD004')!;
+  const symbol = modelLookup(graphs, plain);
+  const all = graphs.flatMap((g) => Object.entries(g.models ?? {}).map(([name, m]) => ({ g, name, m })));
+  const unique = new Map<string, { g: FileGraph; model: string; fk?: string } | null>();
+  const index = (key: string, v: { g: FileGraph; model: string; fk?: string }) => unique.set(key, unique.has(key) ? null : v);
+  for (const { g, name, m } of all) {
+    for (const x of m.managers ?? []) index(`self:${x}`, { g, model: name });
+    for (const [fk, t] of Object.entries(m.to ?? {})) if (m.rels[fk] === 'django') index(`rel:${t.back ?? `${name.toLowerCase()}_set`}`, { g, model: name, fk });
+  }
+  // everything any queryset in the project loads: a plain parent.children.all() may come from one of them
+  const eager = graphs.flatMap((g) => g.eager ?? []);
+
+  interface At { g: FileGraph; model: string; loaded: string[]; skip?: string; orm: OrmId }
+  const resolveRows = (g: FileGraph, r: Rows, depth = 0): At | undefined => {
+    const [kind, name] = r.model.startsWith('@') ? r.model.slice(1).split(':') : ['', r.model];
+    if (!kind) return { g, model: name, loaded: r.loaded, orm: r.orm };
+    if (kind === 'fn') {
+      const at = depth < 2 ? plain(g, name) : undefined;
+      const made = at?.g.rowFns?.[at.local]?.returns;
+      const from = made && resolveRows(at!.g, made, depth + 1);
+      return from && { ...from, loaded: [...from.loaded, ...r.loaded] };
+    }
+    const hit = unique.get(`${kind}:${name}`);
+    if (!hit) return undefined;
+    // rows of project.issues.all() know their project already
+    const loaded = kind === 'rel' && r.cached ? [...r.loaded, ...eager.filter((e) => e.split('__').includes(name)).map((e) => e.slice(e.indexOf(name) + name.length + 2)).filter(Boolean)] : r.loaded;
+    return { g: hit.g, model: hit.model, loaded, orm: 'django', ...(kind === 'rel' ? { skip: hit.fk } : {}) };
+  };
+  const has = (loaded: string[], path: string) => loaded.some((l) => l === path || l.startsWith(`${path}__`) || l === '*' || (l.endsWith('__*') && path.startsWith(l.slice(0, -1))));
+
+  /** The first relation on the path that the query doesn't load, and what reads it when that isn't the path itself. */
+  const missing = (at: At, path: string[]): { rel: string; via?: string }[] => {
+    let { g, model } = at;
+    let prefix = '';
+    for (const attr of path) {
+      if (relationOf(symbol, g, model, attr) !== at.orm) {
+        return loads(symbol, g, model, attr, at.orm).filter((rel) => !has(at.loaded, prefix + rel) && prefix + rel !== at.skip).map((rel) => ({ rel: prefix + rel, via: attr }));
+      }
+      if (managerLoads(symbol, g, model)) return [];
+      const rel = prefix + attr;
+      if (rel === at.skip) return [];
+      if (!has(at.loaded, rel)) return [{ rel }];
+      const next = target(symbol, g, model, attr);
+      if (!next) return [];
+      ({ g, model } = next);
+      prefix = `${rel}__`;
+    }
+    return [];
+  };
+
   const out: Finding[] = [];
   const seen = new Set<string>();
+  const report = (g: FileGraph, at: At, rel: string, o: { line: number; column: number; snippet: string; row: string; where: string; how: string; key: string }) => {
+    const key = `${g.file}:${o.key}:${rel}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const dotted = rel.replace(/__/g, '.');
+    out.push({
+      ruleId: rule.id, title: rule.title, severity: rule.severity, db: 'sql', lang: g.lang, file: g.file, line: o.line, column: o.column, snippet: o.snippet,
+      message: `\`${o.row}.${dotted}\` is lazy-loaded for every row of \`${at.model}\` (${o.where}): one extra query per row.${o.how}${at.loaded.length ? ' The query loads other relations, but not this one.' : ''}`,
+      fix: at.orm === 'django'
+        ? `Add .select_related("${rel}") to the ${at.model} query.${o.how || rel.includes('__') ? '' : ` If you only need the id, read \`${o.row}.${rel}_id\`.`}`
+        : `Add .options(joinedload(${at.model}.${dotted})) to the query, or selectinload() for a collection.`,
+      confidence: o.how ? 'medium' : 'high', fingerprint: digest(`${rule.id}|${g.file}|${at.model}|${o.row}.${dotted}`).slice(0, 16),
+    });
+  };
   for (const g of graphs) {
     for (const r of g.reads ?? []) {
-      if (managerLoads(symbol, g, r.model)) continue;
-      let attrs = [r.attr];
+      const at = resolveRows(g, r.rows);
+      if (!at || managerLoads(symbol, at.g, at.model)) continue;
+      let paths = [r.path];
       if (r.to) {
-        const at = symbol(g, r.to.fn);
-        const fn = at?.g.paramReads?.[at.local];
-        attrs = fn ? fn.reads[typeof r.to.at === 'number' ? fn.params[r.to.at] : r.to.at] ?? [] : [];
+        const s = plain(g, r.to.fn);
+        const fn = s?.g.paramReads?.[s.local];
+        paths = (fn ? fn.reads[typeof r.to.at === 'number' ? fn.params[r.to.at] : r.to.at] ?? [] : []).map((a) => [a]);
       }
-      for (const rel of new Set(attrs.flatMap((a) => loads(symbol, g, r.model, a, r.orm)))) {
-        const key = `${g.file}:${r.loopLine}:${r.row}.${rel}`;
-        if (r.loaded.includes(rel) || seen.has(key)) continue;
-        seen.add(key);
-        const how = r.to ? ` \`${r.to.fn}()\` reads it.` : rel !== r.attr ? ` \`${r.row}.${r.attr}\` reads it.` : '';
-        out.push({
-          ruleId: rule.id, title: rule.title, severity: rule.severity, db: 'sql', lang: g.lang, file: g.file, line: r.line, column: r.column, snippet: r.snippet,
-          message: `\`${r.row}.${rel}\` is lazy-loaded for every row of \`${r.model}\` (loop at line ${r.loopLine}): one extra query per row.${how}${r.loaded.length ? ' The query loads other relations, but not this one.' : ''}`,
-          fix: r.orm === 'django'
-            ? `Add .select_related("${rel}") to the ${r.model} query.${how ? '' : ` If you only need the id, read \`${r.row}.${rel}_id\`.`}`
-            : `Add .options(joinedload(${r.model}.${rel})) to the query, or selectinload() for a collection.`,
-          confidence: how ? 'medium' : 'high', fingerprint: digest(`${rule.id}|${g.file}|${r.model}|${r.row}.${rel}`).slice(0, 16),
-        });
+      for (const m of paths.flatMap((p) => missing(at, p))) {
+        const how = r.to ? ` \`${r.to.fn}()\` reads it.` : m.via ? ` \`${r.row}.${r.path.slice(0, r.path.indexOf(m.via) + 1).join('.')}\` reads it.` : '';
+        report(g, at, m.rel, { ...r, where: `loop at line ${r.loopLine}`, how, key: `${r.loopLine}:${r.row}` });
+      }
+    }
+    for (const p of g.passed ?? []) {
+      const s = plain(g, p.fn);
+      const fn = s?.g.rowFns?.[s.local];
+      if (!fn?.loops.length) continue;
+      const at = resolveRows(g, p.rows);
+      if (!at || managerLoads(symbol, at.g, at.model)) continue;
+      const param = typeof p.at === 'number' ? fn.params[p.at] : p.at;
+      for (const l of fn.loops) {
+        if (l.param !== param) continue;
+        for (const m of missing(at, l.path)) report(g, at, m.rel, { ...p, row: 'row', where: `loop in \`${p.fn}()\`, ${s!.g.file}:${l.line}`, how: '', key: `${p.line}:${p.fn}` });
       }
     }
   }
   return out;
+}
+
+/** The model a relation points to. */
+function target(symbol: Lookup, g: FileGraph, model: string, attr: string, depth = 0): { g: FileGraph; model: string } | undefined {
+  const at = symbol(g, model.split('.').pop()!);
+  const m = at?.g.models?.[at.local];
+  if (!at || !m || depth > 4) return undefined;
+  const t = m.to?.[attr];
+  if (t) return { g: at.g, model: t.model === 'self' ? at.local : t.model };
+  for (const b of m.bases) {
+    const hit = b.split('.').pop() !== at.local ? target(symbol, at.g, b, attr, depth + 1) : undefined;
+    if (hit) return hit;
+  }
+  return undefined;
 }
