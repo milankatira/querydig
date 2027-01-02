@@ -114,6 +114,7 @@ Every rule has a page with the why, the fix and a before/after example: **[rule 
 | QD005 | high | any | `new PrismaClient()` / `MongoClient` / `Pool` / `Sequelize` / `DataSource` created inside a handler: a new connection pool per call |
 | QD006 | medium (advisory) | any | Query in a loop [through a function call](#n1-queries-behind-function-calls), in the same file or another one (JS/TS, Python) |
 | QD007 | medium (advisory) | any | Query in a method that runs [once per row](#queries-that-run-once-per-row): Django REST Framework serializer methods, GraphQL field resolvers |
+| QD008 | medium (advisory) | SQL | Django REST Framework list whose serializer [reads relations the queryset doesn't load](#lists-serialized-without-their-relations) |
 | MQ001 | high | MongoDB | `find({})` with no limit (full collection scan) |
 | MQ002 | high | MongoDB | Unanchored or case-insensitive `$regex` |
 | MQ003 | high | MongoDB | `$where`, `$function`, `mapReduce` |
@@ -170,7 +171,22 @@ class RoleSerializer(serializers.ModelSerializer):
 
 querydig checks `get_*`, `to_representation` and `serialize` methods in `*Serializer` classes, and `@ResolveField` / `@FieldResolver` methods in GraphQL. Like QD006, it's advisory for now.
 
-No static scanner finds every N+1. A missing `prefetch_related` or `select_related` often can't be seen from the code alone, so also watch the query count in tests or production.
+### Lists serialized without their relations
+
+A nested serializer reads a related object for every row. If the queryset doesn't load it, Django runs one more query per row, and nothing looks wrong in either file (QD008):
+
+```python
+class MemberSerializer(serializers.ModelSerializer):
+    user = UserSerializer(read_only=True)
+
+class MemberViewSet(viewsets.ModelViewSet):
+    serializer_class = MemberSerializer
+    queryset = Member.objects.all()  # 1 query per member, for user
+```
+
+querydig compares nested serializers and `source="owner.name"` fields with the `select_related()` and `prefetch_related()` calls of the queryset, across files. When part of the queryset is built somewhere it can't follow, it stays quiet. It's advisory for now.
+
+No static scanner finds every N+1. Many depend on data or on code that can't be followed, so also watch the query count in tests or production.
 
 ## VS Code extension
 

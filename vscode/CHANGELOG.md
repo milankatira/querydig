@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New rule QD008: a Django REST Framework list whose serializer reads relations the queryset doesn't load. It's advisory, so it doesn't change the grade.
+- Finds more N+1 queries in Django: queries on a queryset kept in a variable, such as `rows.filter(...).exists()` in a loop.
+- Fewer false alarms: short retry loops, queries that are only being built, Docker and tRPC calls, GraphQL fields that don't depend on a row, and SQL shown as an example are no longer reported.
+
 ## 0.1.2
 
 - New rule QD007: a query in a method that runs once per row, such as Django REST Framework serializer methods and GraphQL field resolvers. It's advisory, so it doesn't change the grade.
