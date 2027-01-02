@@ -1,5 +1,6 @@
 import type { FileGraph } from './callgraph.js';
 import { digest } from './hash.js';
+import { managerLoads, manyOf, relationOf, viaOf } from './relations.js';
 import { RULE_MAP } from './rules.js';
 import type { TSNode } from './parser.js';
 import type { Finding } from './types.js';
@@ -11,10 +12,10 @@ import type { Finding } from './types.js';
  */
 
 /** A related object the serializer reads for every row: a nested serializer, or `source="owner.name"`. */
-export interface SerializerField { rel: string; line: number; many: boolean; nested?: string }
-export interface SerializerNode { bases: string[]; fields: SerializerField[] }
+export interface SerializerField { rel: string; line: number; many: boolean; nested?: string; /** read in a method: a relation only if the model says so */ getter?: boolean }
+export interface SerializerNode { bases: string[]; fields: SerializerField[]; model?: string; /** Meta.fields, or '__all__' */ names?: string[] | '__all__'; line?: number; declared?: string[] }
 /** A queryset serialized as a list. `names` are the relations it loads or mentions. */
-export interface SerializedList { serializer: string; line: number; column: number; model?: string; names: string[]; snippet: string; base?: string }
+export interface SerializedList { serializer: string; line: number; column: number; model?: string; names: string[]; snippet: string; base?: string; /** functions the queryset goes through */ calls: string[] }
 
 const SERIALIZER = /Serializer$/;
 const PLAIN = /^(serializers\.)?(Serializer|ListSerializer|BaseSerializer)$/;
@@ -96,7 +97,7 @@ export function collectDrf(root: TSNode, g: FileGraph, src: string, suppressed: 
     const names = text === null ? null : loadedNames(text);
     const line = at.startPosition.row + 1;
     if (!names || suppressed(line)) return;
-    g.lists!.push({ serializer, line, column: at.startPosition.column + 1, model: /([A-Z]\w*)\.objects\b/.exec(text!)?.[1], names, snippet: snippet(at), ...(base ? { base } : {}) });
+    g.lists!.push({ serializer, line, column: at.startPosition.column + 1, model: /([A-Z]\w*)\.objects\b/.exec(text!)?.[1], names, calls: [...new Set([...text!.matchAll(/\b(\w+)\(/g)].map((m) => m[1]))], snippet: snippet(at), ...(base ? { base } : {}) });
   };
   const stack = [root];
   while (stack.length) {
@@ -118,7 +119,7 @@ export function collectDrf(root: TSNode, g: FileGraph, src: string, suppressed: 
           if (nested) fields.push({ rel: (source ?? a.name).split('.')[0], line, many: keyword(a.value, 'many')?.text === 'True', nested });
           else if (source?.includes('.')) fields.push({ rel: source.split('.')[0], line, many: false });
         }
-        g.serializers![name] = { bases, fields };
+        g.serializers![name] = { bases, fields: [...fields, ...getterReads(body, fields)], ...meta(body), line: n.startPosition.row + 1, declared: assignments(body).map((a) => a.name) };
       } else if (bases.some((b) => LIST_VIEW.test(b))) {
         const own = assignments(body);
         // a shared base view: `def get_queryset(self): return self.model.objects.all()`
@@ -157,6 +158,42 @@ export function collectDrf(root: TSNode, g: FileGraph, src: string, suppressed: 
   }
 }
 
+/** `model` and `fields` of `class Meta`. */
+function meta(body: TSNode | null): Pick<SerializerNode, 'model' | 'names'> {
+  const m = (body?.namedChildren ?? []).find((c) => c.type === 'class_definition' && c.childForFieldName('name')?.text === 'Meta');
+  const own = assignments(m?.childForFieldName('body') ?? null);
+  const model = own.find((a) => a.name === 'model')?.value.text;
+  const fields = own.find((a) => a.name === 'fields')?.value;
+  const text = fields?.text ?? '';
+  const names = /^["']__all__["']$/.test(text) ? '__all__' as const
+    : fields && /^(list|tuple)$/.test(fields.type) ? fields.namedChildren.filter((c) => c.type === 'string').map((c) => c.text.replace(/["']/g, '')) : undefined;
+  return { ...(model && /^[\w.]+$/.test(model) ? { model } : {}), ...(names ? { names } : {}) };
+}
+
+/** `obj.owner` and `obj.tags.all()` in get_*() and to_representation() of a serializer. */
+function getterReads(body: TSNode | null, known: SerializerField[]): SerializerField[] {
+  const out: SerializerField[] = [];
+  const names = new Set(assignments(body).filter((a) => /SerializerMethodField\(/.test(a.value.text)).map((a) => `get_${a.name}`));
+  for (const c of body?.namedChildren ?? []) {
+    const fn = c.type === 'decorated_definition' ? c.childForFieldName('definition') : c;
+    const name = fn?.type === 'function_definition' ? fn.childForFieldName('name')!.text : '';
+    if (!names.has(name) && name !== 'to_representation') continue;
+    const obj = /^\w+/.exec(fn!.childForFieldName('parameters')?.namedChildren[1]?.text ?? '')?.[0];
+    if (!obj) continue;
+    const stack = [fn!.childForFieldName('body')!];
+    while (stack.length) {
+      const n = stack.pop()!;
+      stack.push(...n.namedChildren);
+      if (n.type !== 'attribute' || n.childForFieldName('object')?.text !== obj) continue;
+      const rel = n.childForFieldName('attribute')!.text;
+      const all = n.parent?.type === 'attribute' && n.parent.childForFieldName('attribute')?.text === 'all' && n.parent.parent?.type === 'call';
+      if (known.some((f) => f.rel === rel) || out.some((f) => f.rel === rel && f.many === all)) continue;
+      out.push({ rel, line: n.startPosition.row + 1, many: all, getter: true });
+    }
+  }
+  return out;
+}
+
 type Sym = { g: FileGraph; local: string };
 
 export function linkDrf(graphs: FileGraph[], symbol: (g: FileGraph, name: string) => Sym | undefined): Finding[] {
@@ -182,10 +219,36 @@ export function linkDrf(graphs: FileGraph[], symbol: (g: FileGraph, name: string
     }
     return out;
   };
+  const metaOf = <K extends 'model' | 'names'>(s: { at: Sym; node: SerializerNode }, key: K, depth = 0): { at: Sym; value: NonNullable<SerializerNode[K]> } | undefined => {
+    const own = s.node[key];
+    if (own) return { at: s.at, value: own as NonNullable<SerializerNode[K]> };
+    for (const b of depth < 4 ? s.node.bases : []) {
+      const up = lastName(b) !== s.at.local ? find(s.at.g, b) : undefined;
+      const hit = up && metaOf(up, key, depth + 1);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  /** Fields that certainly read a relation: getters are checked against the model, many-to-many fields come from it. */
+  const reads = (s: { at: Sym; node: SerializerNode }): { f: SerializerField; at: Sym }[] => {
+    const model = metaOf(s, 'model');
+    const many = model ? manyOf(symbol, model.at.g, model.value) : [];
+    // a model property can't be given to prefetch_related()
+    const property = (rel: string) => !!model && !!viaOf(symbol, model.at.g, model.value, rel);
+    const own = fieldsOf(s.at, s.node).filter(({ f }) => !property(f.rel)).filter(({ f }) => !f.getter || (!!model && (f.many ? many.includes(f.rel) : relationOf(symbol, model.at.g, model.value, f.rel) === 'django')));
+    const names = metaOf(s, 'names')?.value;
+    for (const m of names ? many : []) {
+      if ((names === '__all__' || names!.includes(m)) && !s.node.declared?.includes(m) && !own.some((o) => o.f.rel === m)) own.push({ f: { rel: m, line: s.node.line ?? 1, many: true }, at: s.at });
+    }
+    return own;
+  };
+  const snake = (m: string) => m.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
 
+  const loaders = new Set(graphs.flatMap((g) => g.loaders ?? []));
   const out: Finding[] = [];
   for (const g of graphs) {
     for (const l of g.lists ?? []) {
+      if (l.calls.some((c) => loaders.has(c)) || (l.model && managerLoads(symbol, g, l.model))) continue;
       if (l.base) {
         const b = symbol(g, lastName(l.base));
         if (!b?.g.modelViews?.[b.local]) continue;
@@ -194,13 +257,15 @@ export function linkDrf(graphs: FileGraph[], symbol: (g: FileGraph, name: string
       if (!s || isPlain(s.at, s.node)) continue;
       const loaded = new Set(l.names);
       const missing: { path: string; many: boolean; f: SerializerField; at: Sym }[] = [];
-      for (const { f, at } of fieldsOf(s.at, s.node)) {
+      for (const { f, at } of reads(s)) {
         const nested = f.nested ? find(at.g, f.nested) : undefined;
         // a nested serializer we can't see, or one for plain data, may not be a relation
         if (f.nested && (!nested || isPlain(nested.at, nested.node))) continue;
         if (!loaded.has(f.rel)) { if (!missing.some((m) => m.path === f.rel)) missing.push({ path: f.rel, many: f.many, f, at }); continue; }
         if (!nested) continue;
-        for (const d of fieldsOf(nested.at, nested.node)) {
+        for (const d of reads(nested)) {
+          // child.parent is the row it was reached from
+          if (l.model && snake(l.model).endsWith(d.f.rel)) continue;
           const deep = d.f.nested ? find(d.at.g, d.f.nested) : undefined;
           if (d.f.nested && (!deep || isPlain(deep.at, deep.node))) continue;
           if (!loaded.has(d.f.rel) && d.f.rel !== f.rel) missing.push({ path: `${f.rel}__${d.f.rel}`, many: f.many || d.f.many, f: d.f, at: d.at });

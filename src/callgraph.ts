@@ -1,5 +1,6 @@
 import { collectDrf, linkDrf, type SerializedList, type SerializerNode } from './drf.js';
 import { digest } from './hash.js';
+import { collectRelationReads, linkRelations, type ModelNode, type RelationRead } from './relations.js';
 import { RULE_MAP } from './rules.js';
 import type { TSNode } from './parser.js';
 import type { Confidence, Db, Finding, LangId, Severity, TraceStep } from './types.js';
@@ -51,6 +52,16 @@ export interface FileGraph {
   lists?: SerializedList[];
   /** views whose get_queryset() is `self.model.objects...` */
   modelViews?: Record<string, true>;
+  /** Django and SQLAlchemy models, and relations read in loops over their rows (QD004) */
+  models?: Record<string, ModelNode>;
+  reads?: RelationRead[];
+  /** functions that load relations, and managers whose get_queryset() does */
+  loaders?: string[];
+  managers?: Record<string, true>;
+  /** attributes that may load something, for checking QD004 guesses */
+  lazyNames?: string[];
+  /** attributes that a module-level function always reads from each parameter */
+  paramReads?: Record<string, { params: string[]; reads: Record<string, string[]> }>;
 }
 
 const CACHE_WRAPPER = /(^|[._])(unstable_)?(cache|cached|memo|memoize|memoized|once|dedupe|withCache|reactCache)$/i;
@@ -68,7 +79,7 @@ export class GraphBuilder {
   conditional = 0;
 
   constructor(file: string, lang: LangId, private readonly src: string) {
-    this.graph = { file, lang, fns: table(), classes: table(), instances: table(), imports: table(), exports: table(), reexports: table(), stars: [], loopCalls: [], ...(lang === 'python' ? { serializers: table<SerializerNode>(), lists: [], modelViews: table<true>() } : {}) };
+    this.graph = { file, lang, fns: table(), classes: table(), instances: table(), imports: table(), exports: table(), reexports: table(), stars: [], loopCalls: [], ...(lang === 'python' ? { serializers: table<SerializerNode>(), lists: [], modelViews: table<true>(), models: table<ModelNode>(), reads: [], loaders: [], managers: table<true>(), lazyNames: [], paramReads: table<{ params: string[]; reads: Record<string, string[]> }>() } : {}) };
   }
 
   get python(): boolean { return this.graph.lang === 'python'; }
@@ -146,6 +157,7 @@ export class GraphBuilder {
     const g = this.graph;
     if (this.python) {
       collectPython(root, g);
+      collectRelationReads(root, g, this.src, (line) => suppressed('QD004', line));
       return collectDrf(root, g, this.src, (line) => suppressed('QD008', line));
     }
     for (const n of root.namedChildren) {
@@ -563,5 +575,5 @@ export function linkCallGraph(graphs: FileGraph[], resolve: ModuleResolver): Fin
       });
     }
   }
-  return [...out, ...linkDrf(graphs, symbol)];
+  return [...out, ...linkDrf(graphs, symbol), ...linkRelations(graphs, symbol)];
 }

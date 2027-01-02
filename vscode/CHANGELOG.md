@@ -4,7 +4,8 @@
 
 - New rule QD008: a Django REST Framework list whose serializer reads relations the queryset doesn't load. It's advisory, so it doesn't change the grade.
 - Finds more N+1 queries in Django: queries on a queryset kept in a variable, such as `rows.filter(...).exists()` in a loop.
-- Fewer false alarms: short retry loops, queries that are only being built, Docker and tRPC calls, GraphQL fields that don't depend on a row, and SQL shown as an example are no longer reported.
+- Workspace scans read Django and SQLAlchemy models, so relations read in a loop (QD004) are found even when the model is in another file, and guesses no model supports are dropped.
+- Fewer false alarms: short retry loops, functions that call themselves to try again, joins that hold the filter, queries that are only being built, Docker and tRPC calls, GraphQL fields that don't depend on a row, and SQL shown as an example are no longer reported.
 
 ## 0.1.2
 
