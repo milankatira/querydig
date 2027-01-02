@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - New rule QD008: a Django REST Framework list whose serializer reads relations the queryset doesn't load. It's advisory, so it doesn't change the grade.
 - Finds more N+1 queries in Django: queries on a queryset kept in a variable, such as `rows.filter(...).exists()` in a loop.

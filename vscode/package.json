@@ -2,7 +2,7 @@
   "name": "querydig",
   "displayName": "querydig: N+1 & Slow Query Finder",
   "description": "Catch N+1 and slow database queries as you type, with the fix. Prisma, Drizzle, Supabase, Mongoose, Django, SQLAlchemy, Rails, Laravel, Spring Data, GORM and raw SQL in JS/TS, Python, Go, Java, Ruby and PHP.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "milankatira",
   "license": "MIT",
   "icon": "media/icon.png",
