@@ -141,3 +141,123 @@ describe('false alarms found in real projects', () => {
     expect(await sql('a.tsx', "export const Page = async () => { const rows = await db.query('SELECT id FROM runs'); return rows; };")).toEqual(['SQ004']);
   });
 });
+
+describe('QD004: relations confirmed by the model in another file', () => {
+  const MODELS = `from django.db import models
+
+class Base(models.Model):
+    owner = models.ForeignKey("auth.User", on_delete=models.CASCADE)
+
+class Project(Base):
+    team = models.ForeignKey(Team, on_delete=models.CASCADE)
+    note = models.TextField()
+`;
+  const qd4 = async (body: string, models = MODELS, head = '') =>
+    (await run({ 'app/models.py': models, 'app/tasks.py': `from app.models import Project\n${head}\ndef job(ids):\n${body}` })).filter((f) => f.ruleId === 'QD004');
+
+  it.each<[string, string]>([
+    ['a loop', '    for p in Project.objects.filter(id__in=ids):\n        send(p.team)\n'],
+    ['a comprehension over a variable', '    rows = Project.objects.filter(id__in=ids)\n    return [p.team for p in rows]\n'],
+    ['list() and an inherited key', '    rows = list(Project.objects.filter(id__in=ids).select_related("team"))\n    for p in rows:\n        send(p.owner)\n'],
+  ])('reports %s', async (_, body) => {
+    expect(await qd4(body)).toHaveLength(1);
+  });
+
+  it.each<[string, string]>([
+    ['a plain column', '    for p in Project.objects.filter(id__in=ids):\n        send(p.note)\n'],
+    ['the id of the relation', '    for p in Project.objects.filter(id__in=ids):\n        send(p.team_id)\n'],
+    ['a loaded relation', '    for p in Project.objects.filter(id__in=ids).select_related("team"):\n        send(p.team)\n'],
+    ['a relation loaded in a later step', '    rows = Project.objects.all()\n    rows = rows.select_related("team")\n    for p in rows:\n        send(p.team)\n'],
+    ['a relation that is set first', '    for p in Project.objects.filter(id__in=ids):\n        p.team = None\n        send(p.team)\n'],
+    ['a custom queryset method', '    for p in Project.objects.with_team():\n        send(p.team)\n'],
+    ['rows passed in by the caller', '    for p in ids:\n        send(p.team)\n'],
+  ])('does not report %s', async (_, body) => {
+    expect(await qd4(body)).toEqual([]);
+  });
+
+  it('knows a default manager that loads relations', async () => {
+    const models = MODELS.replace('class Project(Base):', 'class ProjectManager(models.Manager):\n    def get_queryset(self):\n        return super().get_queryset().select_related("team")\n\nclass Project(Base):\n    objects = ProjectManager()');
+    expect(await qd4('    for p in Project.objects.filter(id__in=ids):\n        send(p.team)\n', models)).toEqual([]);
+  });
+
+  it('follows a property, a method and a function that always read the relation', async () => {
+    const models = MODELS + `
+    @property
+    def label(self):
+        return f"{self.team.name}: {self.note}"
+
+    @property
+    def maybe(self):
+        if self.note:
+            return self.team.name
+        return ""
+`;
+    const loop = (body: string) => `    for p in Project.objects.filter(id__in=ids):\n        ${body}\n`;
+    const helper = 'def notify(project, kind):\n    send(project.team, kind)\n\ndef maybe(project):\n    if project.note:\n        send(project.team)\n';
+    const [f] = await qd4(loop('send(p.label)'), models);
+    expect(f.message).toContain('`p.team` is lazy-loaded');
+    expect(f.message).toContain('`p.label` reads it');
+    expect(await qd4(loop('send(p.maybe)'), models)).toEqual([]);
+    expect(await qd4(loop('notify(p, 1)'), MODELS, helper)).toHaveLength(1);
+    expect(await qd4(loop('notify(project=p, kind=1)'), MODELS, helper)).toHaveLength(1);
+    expect(await qd4(loop('maybe(p)'), MODELS, helper)).toEqual([]);
+  });
+
+  it('drops a guess that no model supports, and keeps one that a model does', async () => {
+    const two = (rel: string) => `    rows = Project.objects.filter(id__in=ids)\n    for p in rows:\n        send(p.${rel}.name)\n`;
+    expect(await qd4(two('lhs'))).toEqual([]);
+    expect(await qd4(two('team'))).toHaveLength(1);
+    expect(await qd4(two('region_id'), MODELS + '    region_id = HybridCloudForeignKey("x.Region")\n')).toEqual([]);
+  });
+
+  it('reads SQLAlchemy relationships', async () => {
+    const models = 'class Run(Base):\n    dag = relationship("Dag")\n    asset = relationship("Asset")\n    tags = relationship("Tag", lazy="selectin")\n';
+    const job = (query: string) => run({ 'app/models.py': models, 'app/jobs.py': `from app.models import Run\n\ndef job(session):\n    for r in session.scalars(${query}):\n        send(r.dag, r.asset, r.tags)\n` });
+    const found = (await job('select(Run).options(joinedload(Run.dag))')).filter((f) => f.ruleId === 'QD004');
+    expect(found.map((f) => f.message.split('`')[1])).toEqual(['r.asset']);
+    expect((await job('select(Run).options(joinedload(Run.dag), joinedload(Run.asset))')).filter((f) => f.ruleId === 'QD004')).toEqual([]);
+  });
+});
+
+describe('QD008 with the model', () => {
+  const files = (fields: string, qs: string, extra = '') => ({
+    'app/models.py': `class TaskQuerySet(QuerySet):\n    def prefetch(self):\n        return self.prefetch_related("labels")\n\nclass Task(models.Model):\n    title = models.TextField()\n    project = models.ForeignKey(Project, on_delete=models.CASCADE)\n    labels = models.ManyToManyField(Label)\n`,
+    'app/serializers.py': `from rest_framework import serializers\nfrom app.models import Task\n\nclass TaskSerializer(serializers.ModelSerializer):\n${extra}    class Meta:\n        model = Task\n        fields = ${fields}\n`,
+    'app/views.py': `from rest_framework import viewsets\nfrom app.models import Task\nfrom app.serializers import TaskSerializer\n\nclass TaskViewSet(viewsets.ModelViewSet):\n    serializer_class = TaskSerializer\n    queryset = Task.objects.${qs}\n`,
+  });
+  const missing = async (...a: [string, string, string?]) => (await run(files(...a))).filter((f) => f.ruleId === 'QD008').map((f) => f.message.split('`')[3]);
+  it('reports many-to-many fields of the response', async () => {
+    expect(await missing('["id", "labels"]', 'all()')).toEqual(['labels']);
+    expect(await missing('"__all__"', 'all()')).toEqual(['labels']);
+    expect(await missing('["id", "title", "project"]', 'all()')).toEqual([]);
+    expect(await missing('["id", "labels"]', 'prefetch_related("labels")')).toEqual([]);
+    expect(await missing('["id", "labels"]', 'prefetch()')).toEqual([]);
+  });
+  it('does not ask to prefetch a model property', async () => {
+    const all = files('["latest"]', 'all()', '    latest = RunSerializer(many=True, read_only=True)\n\n');
+    all['app/serializers.py'] = all['app/serializers.py'].replace('class TaskSerializer', 'class RunSerializer(serializers.ModelSerializer):\n    pass\n\nclass TaskSerializer');
+    const count = async () => (await run(all)).filter((f) => f.ruleId === 'QD008').length;
+    expect(await count()).toBe(1);
+    all['app/models.py'] += '\n    @property\n    def latest(self):\n        return self.run_set.all()[:5]\n';
+    expect(await count()).toBe(0);
+  });
+  it('reports relations read in a serializer method, but not columns', async () => {
+    const getter = (read: string) => `    label = serializers.SerializerMethodField()\n\n    def get_label(self, obj):\n        return obj.${read}\n\n`;
+    expect(await missing('["label"]', 'all()', getter('project.name'))).toEqual(['project']);
+    expect(await missing('["label"]', 'all()', getter('title.upper()'))).toEqual([]);
+    expect(await missing('["label"]', 'select_related("project")', getter('project.name'))).toEqual([]);
+  });
+});
+
+describe('false alarms: retries and filtered joins', () => {
+  it('does not report a function that tries again', async () => {
+    const save = (again: string) => ids({ 'a.ts': `export async function save(docs, attempt = 0) {\n  await prisma.doc.createMany({ data: docs });\n  for (const d of docs) { if (d.failed) await save(${again}); }\n}` });
+    expect(await save('docs, attempt + 1')).not.toContain('QD006');
+    expect(await save('d.children')).toContain('QD006');
+  });
+  it('sees the filter of an inner join', async () => {
+    const q = (on: string) => ids({ 'a.ts': `import { and, eq } from 'drizzle-orm';\nexport async function f(orgId) { return await db.select({ id: key.id }).from(key).innerJoin(member, ${on}); }` });
+    expect(await q('and(eq(member.userId, key.userId), eq(member.orgId, orgId))')).not.toContain('SQ001');
+    expect(await q('eq(member.userId, key.userId)')).toContain('SQ001');
+  });
+});

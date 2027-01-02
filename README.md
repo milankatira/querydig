@@ -184,7 +184,18 @@ class MemberViewSet(viewsets.ModelViewSet):
     queryset = Member.objects.all()  # 1 query per member, for user
 ```
 
-querydig compares nested serializers and `source="owner.name"` fields with the `select_related()` and `prefetch_related()` calls of the queryset, across files. When part of the queryset is built somewhere it can't follow, it stays quiet. It's advisory for now.
+querydig compares nested serializers and `source="owner.name"` fields with the `select_related()` and `prefetch_related()` calls of the queryset, across files. It also checks many-to-many fields in `Meta.fields`, and relations that `get_*` methods read. When part of the queryset is built somewhere it can't follow, it stays quiet. It's advisory for now.
+
+### Relations read in a loop
+
+For Django and SQLAlchemy, querydig reads your models, so it knows that `release.project` is a relation and `release.version` is a column (QD004):
+
+```python
+for release in Release.objects.filter(id__in=ids):
+    notify(release.project)  # 1 query per release
+```
+
+It follows a row into model properties and into functions you pass it to, and counts only reads that always run.
 
 No static scanner finds every N+1. Many depend on data or on code that can't be followed, so also watch the query count in tests or production.
 

@@ -417,6 +417,8 @@ export class Analyzer {
     if (!ref || this.isSuppressed('QD006', line)) return;
     this.calls!.addCall({ ...ref, line });
     const perRow = !!ctx.perRow && !ctx.itemLoops;
+    // save(doc, attempt + 1): a function trying again, not a query per item
+    if (ref.name === this.calls!.owner?.name.split('.').pop() && this.argNodes(node).some((x) => /retr(y|ies)|attempt|tries/i.test(x.text.slice(0, 80)))) return;
     if ((!ctx.itemLoops && !perRow) || (!ref.cls && ctx.loopVars?.includes(ref.ns ?? ref.name))) return;
     if (!perRow && (this.endsLoop(node, ctx) || this.onlyOnce(node, ctx))) return;
     const endRow = Math.min(node.endPosition.row, node.startPosition.row + 2);
@@ -1584,6 +1586,8 @@ export class Analyzer {
       while (p && p.type === 'parenthesized_expression') p = p.parent;
       if (!p || !['await_expression', 'return_statement'].includes(p.type)) return; // built conditionally / composed later
     }
+    // .innerJoin(member, and(eq(member.userId, user.id), eq(member.orgId, orgId))): the join filters
+    if (after.some((c) => c.name === 'innerJoin' && /\band\s*\(|\b(eq|inArray|gte?|lte?)\(\s*[\w.]+\s*,\s*([A-Za-z_]\w*\s*\)|['"`\d])/.test(c.args))) return;
     const selectArgs = orm === 'supabase' ? q.chain.find((c) => c.name === 'select')?.args ?? '' : orm === 'drizzle' ? q.argsText : chainText;
     if (/\b(count|countDistinct|sum|avg|min|max)\s*\(|fn\.|head\s*:\s*true|groupBy/.test(selectArgs + chainText)) return;
     this.add('SQ001', q.node, q, {

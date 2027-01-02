@@ -8,6 +8,7 @@ import fg from 'fast-glob';
 import ignore from 'ignore';
 import { DEFAULT_IGNORE, TEST_IGNORE, type QuerydigConfig } from './config.js';
 import { linkCallGraph } from './callgraph.js';
+import { unsupportedGuess } from './relations.js';
 import { GRAPH_LANGS, analyzeFile } from './fileAnalyzer.js';
 import { gradeFor } from './grade.js';
 import { SUPPORTED_EXTENSIONS, langForFile } from './languages.js';
@@ -88,25 +89,28 @@ function changedLines(root: string, ref: string): Map<string, 'all' | [number, n
  */
 function callPathFindings(root: string, opts: ScanOptions, allFiles: string[], targets: Set<string>, results: FileResult[]): Finding[] {
   const graphs = results.flatMap((r) => (r?.graph ? [r.graph] : []));
-  const found = linkCallGraph(graphs, createResolver(root, allFiles));
+  // QD004 is also found per file, when the code shows the relation without its model
+  const known = new Set(results.flatMap((r) => r?.findings ?? []).filter((f) => f.ruleId === 'QD004').map((f) => `${f.file}|${f.message.split('`')[1]}`));
+  const found = linkCallGraph(graphs, createResolver(root, allFiles)).filter((f) => f.ruleId !== 'QD004' || !known.has(`${f.file}|${f.message.split('`')[1]}`));
   let changed: ReturnType<typeof changedLines> | undefined;
   return found.filter((f) => {
     if (targets.has(f.file)) return true;
     if (!opts.diff || opts.files?.length) return false;
     changed ??= changedLines(root, opts.diff);
-    return f.trace!.some((s) => {
+    return !!f.trace?.some((s) => {
       const c = changed!.get(s.file);
       return c === 'all' || !!c?.some(([a, b]) => s.line >= a && s.line <= b);
     });
   });
 }
 
-/** Indexing the whole project is only worth it when a QD006 finding could be shown. */
+/** Indexing the whole project is only worth it when one of its findings could be shown. */
 function wantsCallGraph(opts: ScanOptions): boolean {
-  const rule = opts.rules?.QD006;
-  if (rule === 'off') return false;
-  const highest = rule ?? (opts.live ? 'high' : 'medium');
-  return SEVERITY_RANK[highest] >= SEVERITY_RANK[opts.minSeverity ?? 'info'];
+  const min = SEVERITY_RANK[opts.minSeverity ?? 'info'];
+  return (['QD004', 'QD006', 'QD008'] as const).some((id) => {
+    const rule = opts.rules?.[id];
+    return rule !== 'off' && SEVERITY_RANK[rule ?? (id === 'QD004' || opts.live ? 'high' : 'medium')] >= min;
+  });
 }
 
 async function runPool(root: string, files: string[], threads: number, callGraph: boolean, onProgress?: (d: number, t: number) => void): Promise<FileResult[]> {
@@ -183,6 +187,8 @@ export async function scan(opts: ScanOptions): Promise<ScanSummary> {
   const extraShapes = new Set<string>();
   if (callGraph) {
     const paths = callPathFindings(root, opts, allFiles, targets, results);
+    const unsupported = unsupportedGuess(results.flatMap((r) => (r?.graph ? [r.graph] : [])));
+    findings = findings.filter((f) => !unsupported(f));
     findings.push(...paths);
     const have = new Set(shapes.map((s) => s.id));
     const need = new Set(paths.map((f) => f.shapeId));
