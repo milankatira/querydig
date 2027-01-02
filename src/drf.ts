@@ -15,7 +15,7 @@ import type { Finding } from './types.js';
 export interface SerializerField { rel: string; line: number; many: boolean; nested?: string; /** read in a method: a relation only if the model says so */ getter?: boolean }
 export interface SerializerNode { bases: string[]; fields: SerializerField[]; model?: string; /** Meta.fields, or '__all__' */ names?: string[] | '__all__'; line?: number; declared?: string[] }
 /** A queryset serialized as a list. `names` are the relations it loads or mentions. */
-export interface SerializedList { serializer: string; line: number; column: number; model?: string; names: string[]; snippet: string; base?: string; /** functions the queryset goes through */ calls: string[] }
+export interface SerializedList { serializer: string; line: number; column: number; model?: string; names: string[]; snippet: string; base?: string; /** the queryset starts as helper() */ helper?: string; /** functions the queryset goes through */ calls: string[] }
 
 const SERIALIZER = /Serializer$/;
 const PLAIN = /^(serializers\.)?(Serializer|ListSerializer|BaseSerializer)$/;
@@ -40,9 +40,9 @@ function keyword(call: TSNode, name: string): TSNode | undefined {
 }
 
 /** Relations named in a queryset, or null when it can't be read from the code. */
-export function loadedNames(text: string): string[] | null {
+export function loadedNames(text: string, helper = false): string[] | null {
   // X.objects..., or a related manager: self.request.event.quotas.all()
-  if (!/\.objects\b|\bself\.request\.\w+(\.\w+)+\.(all|filter|exclude|select_related|prefetch_related|order_by)\(/.test(text)) return null;
+  if (!helper && !/\.\w*objects\b|\bself\.request\.\w+(\.\w+)+\.(all|filter|exclude|select_related|prefetch_related|order_by)\(/.test(text)) return null;
   // other result shapes, one object, or relations chosen somewhere else
   if (/\.(values|values_list|raw|only|defer|dates|union|get|first|last|none|create|bulk_create|get_or_create)\(/.test(text) || /\.select_related\(\s*\)/.test(text)) return null;
   for (const m of text.matchAll(/\.(?:select_related|prefetch_related)\(([^()]*(?:\([^()]*(?:\([^()]*(?:\([^()]*\)[^()]*)*\)[^()]*)*\)[^()]*)*)\)/g)) {
@@ -93,11 +93,11 @@ const functionOf = (n: TSNode): TSNode | null => {
 export function collectDrf(root: TSNode, g: FileGraph, src: string, suppressed: (line: number) => boolean): void {
   if (!/[sS]erializer|self\.model\.objects/.test(src)) return;
   const snippet = (n: TSNode) => src.slice(n.startIndex, n.startIndex + 160).split('\n')[0];
-  const add = (serializer: string, at: TSNode, text: string | null, base?: string) => {
-    const names = text === null ? null : loadedNames(text);
+  const add = (serializer: string, at: TSNode, text: string | null, base?: string, helper?: string) => {
+    const names = text === null ? null : loadedNames(text, !!helper);
     const line = at.startPosition.row + 1;
     if (!names || suppressed(line)) return;
-    g.lists!.push({ serializer, line, column: at.startPosition.column + 1, model: /([A-Z]\w*)\.objects\b/.exec(text!)?.[1], names, calls: [...new Set([...text!.matchAll(/\b(\w+)\(/g)].map((m) => m[1]))], snippet: snippet(at), ...(base ? { base } : {}) });
+    g.lists!.push({ serializer, line, column: at.startPosition.column + 1, model: /([A-Z]\w*)\.\w*objects\b/.exec(text!)?.[1], names, calls: [...new Set([...text!.matchAll(/\b(\w+)\(/g)].map((m) => m[1]))], snippet: snippet(at), ...(base ? { base } : {}), ...(helper ? { helper } : {}) });
   };
   const stack = [root];
   while (stack.length) {
@@ -131,7 +131,9 @@ export function collectDrf(root: TSNode, g: FileGraph, src: string, suppressed: 
         const methods = (body?.namedChildren ?? []).map((c) => (c.type === 'decorated_definition' ? c.childForFieldName('definition') ?? c : c)).filter((c) => c.type === 'function_definition');
         const method = (m: string) => methods.find((c) => c.childForFieldName('name')?.text === m);
         // the view builds its list, or picks its serializer, by hand
-        if (method('list') || method('get_serializer_class') || method('filter_queryset')) continue;
+        const list = method('list')?.childForFieldName('body')?.text;
+        const usual = !list || (/self\.get_queryset\(\)|super\(\)\.list\(/.test(list) && !/select_related|prefetch_related|\.values(_list)?\(/.test(list) && /get_serializer\(|super\(\)\.list\(/.test(list));
+        if (!usual || method('get_serializer_class') || method('filter_queryset')) continue;
         const get = method('get_queryset');
         // safely_get_queryset(self, queryset) and other hooks of a shared base class
         const hooks = methods.filter((c) => c !== get && /queryset/i.test(c.childForFieldName('name')?.text ?? '')).map((c) => `\n${c.childForFieldName('body')?.text ?? ''}`).join('');
@@ -146,7 +148,9 @@ export function collectDrf(root: TSNode, g: FileGraph, src: string, suppressed: 
         if (inherits && !attr && !base) continue;
         // a helper we can't follow may load the relations
         if (/\b(?!super\b|Q\b|F\b|Prefetch\b|Count\b|Exists\b|OuterRef\b|Subquery\b|Value\b|Case\b|When\b|Coalesce\b|Max\b|Min\b|Sum\b|str\b|int\b|len\b|getattr\b|isinstance\b|list\b|set\b)(?<!\.)[a-zA-Z_]\w*\([^)]*\b(qs|queryset|query_set)\b/.test(text)) continue;
-        add(s.text, attr && inherits ? attr.node : get, (inherits ? `${attr ? attr.value.text : `${model}.objects`}\n${text}` : text) + hooks, base);
+        // return get_authorized_products("view").distinct()
+        const helper = !inherits && !/\.\w*objects\b/.test(text) ? /^(?:(?:"""[\s\S]*?"""|#[^\n]*)\s*)*return\s*\(?\s*([a-z_]\w*)\(/.exec(text)?.[1] : undefined;
+        add(s.text, attr && inherits ? attr.node : get, (inherits ? `${attr ? attr.value.text : `${model}.objects`}\n${text}` : text) + hooks, base, helper);
       }
     } else if (n.type === 'call' && keyword(n, 'many')?.text === 'True') {
       const type = n.childForFieldName('function')?.text ?? '';
@@ -244,6 +248,12 @@ export function linkDrf(graphs: FileGraph[], symbol: (g: FileGraph, name: string
   };
   const snake = (m: string) => m.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
 
+  /** A function of the project that doesn't load relations, and neither does anything it calls. */
+  const quiet = (g: FileGraph, name: string, depth = 0): boolean => {
+    const at = symbol(g, name);
+    const fn = at?.g.fns[at.local];
+    return !!fn && !loaders.has(name) && (depth > 2 || fn.calls.every((c) => !loaders.has(c.name) && (!symbol(at!.g, c.name) || quiet(at!.g, c.name, depth + 1))));
+  };
   const loaders = new Set(graphs.flatMap((g) => g.loaders ?? []));
   const out: Finding[] = [];
   for (const g of graphs) {
@@ -253,6 +263,7 @@ export function linkDrf(graphs: FileGraph[], symbol: (g: FileGraph, name: string
         const b = symbol(g, lastName(l.base));
         if (!b?.g.modelViews?.[b.local]) continue;
       }
+      if (l.helper && !quiet(g, l.helper)) continue;
       const s = find(g, l.serializer);
       if (!s || isPlain(s.at, s.node)) continue;
       const loaded = new Set(l.names);

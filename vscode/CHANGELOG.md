@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Finds more relations loaded per row in Django: related rows (`project.issues.all()`), multi-step relations (`issue.project.owner`), custom managers, and querysets passed between functions.
+- Fewer false alarms: IndexedDB in the browser is no longer reported.
+
 ## 0.1.3
 
 - New rule QD008: a Django REST Framework list whose serializer reads relations the queryset doesn't load. It's advisory, so it doesn't change the grade.

@@ -1,6 +1,6 @@
 import { collectDrf, linkDrf, type SerializedList, type SerializerNode } from './drf.js';
 import { digest } from './hash.js';
-import { collectRelationReads, linkRelations, type ModelNode, type RelationRead } from './relations.js';
+import { collectRelationReads, linkRelations, type ModelNode, type RelationRead, type RowFunction, type RowsPassed } from './relations.js';
 import { RULE_MAP } from './rules.js';
 import type { TSNode } from './parser.js';
 import type { Confidence, Db, Finding, LangId, Severity, TraceStep } from './types.js';
@@ -55,6 +55,10 @@ export interface FileGraph {
   /** Django and SQLAlchemy models, and relations read in loops over their rows (QD004) */
   models?: Record<string, ModelNode>;
   reads?: RelationRead[];
+  passed?: RowsPassed[];
+  rowFns?: Record<string, RowFunction>;
+  /** paths in every select_related()/prefetch_related(); `children__*` when a Prefetch has its own queryset */
+  eager?: string[];
   /** functions that load relations, and managers whose get_queryset() does */
   loaders?: string[];
   managers?: Record<string, true>;
@@ -79,7 +83,7 @@ export class GraphBuilder {
   conditional = 0;
 
   constructor(file: string, lang: LangId, private readonly src: string) {
-    this.graph = { file, lang, fns: table(), classes: table(), instances: table(), imports: table(), exports: table(), reexports: table(), stars: [], loopCalls: [], ...(lang === 'python' ? { serializers: table<SerializerNode>(), lists: [], modelViews: table<true>(), models: table<ModelNode>(), reads: [], loaders: [], managers: table<true>(), lazyNames: [], paramReads: table<{ params: string[]; reads: Record<string, string[]> }>() } : {}) };
+    this.graph = { file, lang, fns: table(), classes: table(), instances: table(), imports: table(), exports: table(), reexports: table(), stars: [], loopCalls: [], ...(lang === 'python' ? { serializers: table<SerializerNode>(), lists: [], modelViews: table<true>(), models: table<ModelNode>(), reads: [], passed: [], rowFns: table<RowFunction>(), eager: [], loaders: [], managers: table<true>(), lazyNames: [], paramReads: table<{ params: string[]; reads: Record<string, string[]> }>() } : {}) };
   }
 
   get python(): boolean { return this.graph.lang === 'python'; }

@@ -111,6 +111,7 @@ describe('false alarms found in real projects', () => {
     ['one page of a loop', `export async function f(item, n) { for (let page = 1; page <= n; page++) { if (page === 1) { ${Q} } } }`],
     ['a tRPC procedure', 'export async function f(client, ids) { for (const id of ids) await client.posts.byId.query({ id }); }'],
     ['a Docker container', "import Docker from 'dockerode';\nexport async function f(ids) { for (const id of ids) { const container = docker.getContainer(id); await container.update({ Memory: 1 }); } }"],
+    ['IndexedDB', "export const f = (tx, ids) => { const objectStore = tx.objectStore('docs'); for (const id of ids) { objectStore.delete(id); tx.objectStore('logs').delete(id); } };"],
     ['another table each time', "import { drizzle } from 'drizzle-orm';\nexport const f = (types) => Promise.all(types.map((type) => db.query[type].findMany({ limit: 1 })));"],
     ['a subquery that is only built', "import { eq } from 'drizzle-orm';\nexport function f(fields) { for (const x of fields) { const sub = db.select({ id: t.id }).from(t).where(eq(t.id, x)); x.sub = sub.as('s'); } }"],
   ])('does not report %s', async (_, src) => {
@@ -259,5 +260,84 @@ describe('false alarms: retries and filtered joins', () => {
     const q = (on: string) => ids({ 'a.ts': `import { and, eq } from 'drizzle-orm';\nexport async function f(orgId) { return await db.select({ id: key.id }).from(key).innerJoin(member, ${on}); }` });
     expect(await q('and(eq(member.userId, key.userId), eq(member.orgId, orgId))')).not.toContain('SQ001');
     expect(await q('eq(member.userId, key.userId)')).toContain('SQ001');
+  });
+});
+
+describe('QD004: following rows between functions and models', () => {
+  const MODELS = `from django.db import models
+
+class Org(models.Model):
+    name = models.TextField()
+
+class Project(models.Model):
+    org = models.ForeignKey(Org, on_delete=models.CASCADE)
+
+class IssueManager(models.Manager):
+    def labels(self, ids):
+        return {i.id: i.project for i in self.filter(id__in=ids)}
+
+class Issue(models.Model):
+    project = models.ForeignKey(Project, related_name="issues", on_delete=models.CASCADE)
+    author = models.ForeignKey(User, on_delete=models.CASCADE)
+    issue_objects = IssueManager()
+`;
+  const rels = async (tasks: string, models = MODELS) =>
+    (await run({ 'app/models.py': models, 'app/tasks.py': `from app.models import Issue, Project\n\n${tasks}` }))
+      .filter((f) => f.ruleId === 'QD004' && f.file === 'app/tasks.py').map((f) => f.message.split('`')[1]);
+
+  it('reads the second step of a relation', async () => {
+    const loop = (qs: string) => `def job():\n    for i in Issue.issue_objects.${qs}:\n        send(i.project.org)\n`;
+    expect(await rels(loop('filter(a=1)'))).toEqual(['i.project']);
+    expect(await rels(loop('select_related("project")'))).toEqual(['i.project.org']);
+    expect(await rels(loop('select_related("project__org")'))).toEqual([]);
+    expect(await rels(loop('prefetch_related(Prefetch("project", queryset=Project.objects.select_related("org")))'))).toEqual([]);
+    expect(await rels(loop('prefetch_related(Prefetch("project", queryset=projects()))'))).toEqual([]);
+  });
+
+  it('knows the model of related rows, and that they know their parent', async () => {
+    const loop = (qs: string, attr: string) => `def job(project):\n    for i in project.issues.${qs}:\n        send(i.${attr})\n`;
+    expect(await rels(loop('all()', 'author'))).toEqual(['i.author']);
+    expect(await rels(loop('all()', 'project'))).toEqual([]);
+    expect(await rels(loop('select_related("author")', 'author'))).toEqual([]);
+    // another queryset prefetches them
+    const other = '\ndef projects():\n    return Project.objects.prefetch_related("issues__author")\n';
+    expect(await rels(loop('all()', 'author') + other)).toEqual([]);
+    expect(await rels(loop('filter(a=1)', 'author') + other)).toEqual(['i.author']);
+    expect(await rels(loop('all()', 'author') + '\ndef issues():\n    return Prefetch("issues", queryset=Issue.objects.select_related("author"))\n')).toEqual([]);
+  });
+
+  it('follows rows returned by a function and passed to one', async () => {
+    const open = (qs: string) => `def open_issues():\n    return Issue.objects.filter(open=True)${qs}\n\ndef job():\n    for i in open_issues():\n        send(i.author)\n`;
+    expect(await rels(open(''))).toEqual(['i.author']);
+    expect(await rels(open('.select_related("author")'))).toEqual([]);
+    const pass = (qs: string) => `def mail(issues, kind):\n    for i in issues:\n        send(i.author, kind)\n\ndef job():\n    mail(Issue.objects.filter(open=True)${qs}, 1)\n`;
+    expect(await rels(pass(''))).toEqual(['row.author']);
+    expect(await rels(pass('.select_related("author")'))).toEqual([]);
+  });
+
+  it('reads self.filter() in a manager', async () => {
+    const found = (await run({ 'app/models.py': MODELS })).filter((f) => f.ruleId === 'QD004');
+    expect(found.map((f) => f.message.split('`')[1])).toEqual(['i.project']);
+  });
+});
+
+describe('QD008: list() and helper functions', () => {
+  const view = (body: string, helper = 'def authorized(kind):\n    return Task.objects.filter(kind=kind)\n') => ({
+    'app/models.py': 'from django.db import models\n\nclass Task(models.Model):\n    labels = models.ManyToManyField(Label)\n',
+    'app/queries.py': `from app.models import Task\n\n${helper}`,
+    'app/views.py': `from rest_framework import serializers, viewsets\nfrom app.models import Task\nfrom app.queries import authorized\n\nclass TaskSerializer(serializers.ModelSerializer):\n    class Meta:\n        model = Task\n        fields = ["labels"]\n\nclass TaskViewSet(viewsets.ModelViewSet):\n    serializer_class = TaskSerializer\n${body}`,
+  });
+  const count = async (...a: [string, string?]) => (await run(view(...a))).filter((f) => f.ruleId === 'QD008').length;
+  it('reports a view whose list() still uses the queryset', async () => {
+    const list = (qs: string) => `    queryset = Task.objects.all()\n\n    def list(self, request):\n        rows = ${qs}\n        return Response(self.get_serializer(rows, many=True).data)\n`;
+    expect(await count(list('self.filter_queryset(self.get_queryset())'))).toBe(1);
+    expect(await count(list('self.get_queryset().prefetch_related("labels")'))).toBe(0);
+    expect(await count(list('other_rows()'))).toBe(0);
+  });
+  it('reports a queryset from a helper, unless the helper may load relations', async () => {
+    const get = (tail: string) => `    def get_queryset(self):\n        return authorized("view")${tail}\n`;
+    expect(await count(get('.distinct()'))).toBe(1);
+    expect(await count(get('.prefetch_related("labels")'))).toBe(0);
+    expect(await count(get(''), 'def authorized(kind):\n    return base(kind)\n\ndef base(kind):\n    return Task.objects.prefetch_related("labels")\n')).toBe(0);
   });
 });
